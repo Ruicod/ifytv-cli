@@ -38,6 +38,7 @@ import "embed"
 
 //go:embed ifytv/SKILL.md ifytv/examples/h3.json
 //go:embed ifytv/references/assets.md ifytv/references/interfaces.md ifytv/references/recovery.md
+//go:embed ifytv/examples/episode-plan.json ifytv/references/production.md
 var Files embed.FS
 `)
 	writeTestFile(t, repo, "cmd/ifytv/main.go", `package main
@@ -66,11 +67,13 @@ func main() {
 }
 `)
 	resources := map[string]string{
-		"ifytv/SKILL.md":                 "---\nname: ifytv\ndescription: Test fixture\n---\n# IFYTV\n",
-		"ifytv/examples/h3.json":         "{\n  \"model\": \"test\"\n}\n",
-		"ifytv/references/assets.md":     "# Asset consistency\n",
-		"ifytv/references/interfaces.md": "# Current interfaces\n",
-		"ifytv/references/recovery.md":   "# Recovery\n",
+		"ifytv/examples/episode-plan.json": "{}\n",
+		"ifytv/SKILL.md":                   "---\nname: ifytv\ndescription: Test fixture\n---\n# IFYTV\n",
+		"ifytv/examples/h3.json":           "{\n  \"model\": \"test\"\n}\n",
+		"ifytv/references/assets.md":       "# Asset consistency\n",
+		"ifytv/references/interfaces.md":   "# Current interfaces\n",
+		"ifytv/references/production.md":   "# Production workflow\n",
+		"ifytv/references/recovery.md":     "# Recovery\n",
 	}
 	for name, body := range resources {
 		writeTestFile(t, repo, "skills/"+name, body)

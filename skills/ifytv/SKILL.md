@@ -24,7 +24,7 @@ ifytv media capabilities --authorization-id "$AUTH" --json
 ifytv episode check --json
 ```
 
-**执行与输出** 按需运行。仅在需要设备授权且未授权时调用 `auth login`。显示本次 `authorization_url` 和 `user_code` 后，立即用同一个 `authorization_id` 等待。设备命令沿用 `AUTH`。若 `source: environment`，按 [鉴权说明](references/interfaces.md#鉴权与定位) 处理。模型用 `models`，生图和配音用 `media_capabilities`，本地整集预检要求 `status: ready`。
+**执行与输出** 按需运行。仅在需要设备授权且未授权时调用 `auth login`。显示本次 `authorization_url` 和 `user_code` 后，立即用同一个 `authorization_id` 等待。设备命令沿用 `AUTH`。若 `source: environment`，按 [鉴权说明](references/interfaces.md#鉴权与定位) 处理。整集先查 [实际模型字段](references/production.md#从可用模型收敛到可执行计划)。旧单镜模型用 `models`，旧生图和配音用 `media_capabilities`，本地导出环境预检要求 `status: ready`。
 
 **失败与重试** 按 [状态与错误](references/recovery.md) 处理。目标能力缺失时说明缺哪一步，可继续写剧本或复用用户已有的素材。云端整集运行使用报价，旧逐镜接口没有报价。用户给出硬预算且无法验证时，暂停付费步骤并保存计划。单纯读取或写文本继续。
 
@@ -56,6 +56,8 @@ ifytv canvas create --workspace "$TEAM" --run "$PROJECT_RUN" --authorization-id 
 **失败与重试** 故事约束和模型规格冲突时先调整未提交镜头。核对总时长、台词归属和资源依赖后，固定计划版本。续做时保留用户改过的文本和选片。
 
 **写入** `state/plan.json` 的 `plan_version`、`scenes`、`shots`、`characters`、`locations`、`props`、`dialogue`。在 `state/episode.json` 记 `plan_path`、`stage` 与已映射的画布卡。
+
+提交整集前，用 [三镜示例与预检](references/production.md#从可用模型收敛到可执行计划) 检查输入槽位、依赖和模型参数。接手续集时，优先保留已有的剧本和选片，再查 [可复用母版](references/production.md#跨集复用已选母版)，固定素材版本后才补缺。按场次逐步读取及记录，主 Agent 保持唯一写入者。
 
 ## 4. 准备参考图与逐句配音
 
@@ -98,7 +100,7 @@ ifytv canvas import --project "$PROJECT" --task "$TASK" --authorization-id "$AUT
 
 ## 6. 合成与回写
 
-**前置** 全部采用片段已在本地，镜头顺序明确，配音和字幕时间按真实片段核对。用户要保留片段原声时，先查 [导出限制](references/interfaces.md#整集合成规格)。
+**前置** 全部采用片段已在本地，镜头顺序明确，配音和字幕时间按真实片段核对。需要裁剪、保留原声或加音效时用 [可修订时间线](references/production.md#本地可修订时间线)。
 
 ```sh
 ifytv episode export --spec "$EPISODE_SPEC" --out "$FINAL" --json
@@ -110,6 +112,8 @@ ifytv media publish --project "$PROJECT" --file "$FINAL" --run "$PUBLISH_RUN" --
 **失败与重试** 合成前保留输入和规格。若已有输出，校验与记录一致后复用。合成失败修复本地输入或环境。回写失败保留本地 MP4，补回写时沿用原项目、字节、发布运行和账号。
 
 **写入** `state/episode.json` 的 `export`、`publish`、`stage`，记录规格、MP4 路径、时长、SHA-256、画布卡和验收结果。
+
+云端或本地出片后用 [逐句审核和返修](references/production.md#审核及按镜头返修)。只为已确认且用户授权修复的镜头开新尝试。保存逐句依据及采用的片源版本。缺口型或声音证据时明确未验证。
 
 ## 最小验收
 

@@ -7,15 +7,18 @@ import "embed"
 //
 //go:embed ifytv/SKILL.md ifytv/examples/h3.json
 //go:embed ifytv/references/assets.md ifytv/references/interfaces.md ifytv/references/recovery.md
+//go:embed ifytv/examples/episode-plan.json ifytv/references/production.md
 var Files embed.FS
 
 // ResourcePaths lists the published files relative to the Skill directory.
 func ResourcePaths() []string {
 	return []string{
 		"SKILL.md",
+		"examples/episode-plan.json",
 		"examples/h3.json",
 		"references/assets.md",
 		"references/interfaces.md",
+		"references/production.md",
 		"references/recovery.md",
 	}
 }

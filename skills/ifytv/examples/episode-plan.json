@@ -1,0 +1,302 @@
+{
+  "episode_id": "15917ac9-3fdf-4909-8378-8bb6f2fc9984",
+  "plan_version": 1,
+  "ratio": "9:16",
+  "scenes": [
+    {
+      "scene_id": "sc01",
+      "order": 1,
+      "script": "雨夜的邮差收到来自明天的最后一封信，决定沿着邮戳留下的线索出发。"
+    }
+  ],
+  "entities": [
+    {
+      "entity_id": "postman",
+      "kind": "character",
+      "version": 1,
+      "description": "深蓝雨衣和黄色围巾的成年邮差。整集维持同一外观、服装和声线。",
+      "baseline_asset_ids": [],
+      "voice_id": "__VOICE_ID__"
+    }
+  ],
+  "shots": [
+    {
+      "shot_id": "s01",
+      "scene_id": "sc01",
+      "order": 1,
+      "duration_ms": 10000,
+      "description": "雨夜，戴黄色围巾的邮差停在路灯下，抽出最后一个信封。",
+      "reference_bindings": [
+        {
+          "entity_id": "postman",
+          "version": 1,
+          "kind": "image",
+          "slot": 1,
+          "from_step_id": "postman-baseline",
+          "output_slot": "png"
+        },
+        {
+          "entity_id": "postman",
+          "version": 1,
+          "kind": "speech",
+          "slot": 1,
+          "from_step_id": "s01-speech",
+          "output_slot": "mp3"
+        }
+      ],
+      "lines": [
+        {
+          "line_id": "s01-line1",
+          "character_id": "postman",
+          "text": "这封信是写给我的。",
+          "start_ms": 1300,
+          "end_ms": 4500,
+          "voice_id": "__VOICE_ID__"
+        }
+      ]
+    },
+    {
+      "shot_id": "s02",
+      "scene_id": "sc01",
+      "order": 2,
+      "duration_ms": 10000,
+      "description": "邮差翻过信封，看见明天的邮戳。先给信封近景，再切回他的表情。",
+      "reference_bindings": [
+        {
+          "entity_id": "postman",
+          "version": 1,
+          "kind": "image",
+          "slot": 1,
+          "from_step_id": "postman-baseline",
+          "output_slot": "png"
+        }
+      ],
+      "lines": []
+    },
+    {
+      "shot_id": "s03",
+      "scene_id": "sc01",
+      "order": 3,
+      "duration_ms": 10000,
+      "description": "他把信揣进口袋，转身朝着天亮的方向走去。",
+      "reference_bindings": [
+        {
+          "entity_id": "postman",
+          "version": 1,
+          "kind": "image",
+          "slot": 1,
+          "from_step_id": "postman-baseline",
+          "output_slot": "png"
+        },
+        {
+          "entity_id": "postman",
+          "version": 1,
+          "kind": "speech",
+          "slot": 1,
+          "from_step_id": "s03-speech",
+          "output_slot": "mp3"
+        }
+      ],
+      "lines": [
+        {
+          "line_id": "s03-line1",
+          "character_id": "postman",
+          "text": "那我现在就出发。",
+          "start_ms": 2500,
+          "end_ms": 5100,
+          "voice_id": "__VOICE_ID__"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "step_id": "postman-baseline",
+      "kind": "image",
+      "entity_id": "postman",
+      "depends_on": [],
+      "config": {
+        "model": "__IMAGE_MODEL_ID__",
+        "ratio": "9:16",
+        "prompt": "角色基准图。成年邮差，深蓝雨衣、黄色围巾，正侧三分之二角度，温柔线描。"
+      },
+      "output_slots": [
+        "png"
+      ]
+    },
+    {
+      "step_id": "s01-speech",
+      "kind": "speech",
+      "entity_id": "postman",
+      "shot_id": "s01",
+      "line_id": "s01-line1",
+      "depends_on": [],
+      "config": {
+        "voice": "__VOICE_ID__",
+        "text": "这封信是写给我的。"
+      },
+      "output_slots": [
+        "mp3"
+      ]
+    },
+    {
+      "step_id": "s01-video",
+      "kind": "video",
+      "shot_id": "s01",
+      "depends_on": [
+        "postman-baseline",
+        "s01-speech"
+      ],
+      "config": {
+        "model": "__VIDEO_MODEL_ID__",
+        "mode": "omni",
+        "ratio": "9:16",
+        "duration": 10,
+        "dialogue_mode": "reference_audio",
+        "prompt": "雨夜，戴黄色围巾的邮差停在路灯下，抽出最后一个信封。 图1是邮差，音频1对应他唯一一句台词「这封信是写给我的。」。"
+      },
+      "output_slots": [
+        "mp4"
+      ]
+    },
+    {
+      "step_id": "s02-video",
+      "kind": "video",
+      "shot_id": "s02",
+      "depends_on": [
+        "postman-baseline"
+      ],
+      "config": {
+        "model": "__VIDEO_MODEL_ID__",
+        "mode": "omni",
+        "ratio": "9:16",
+        "duration": 10,
+        "dialogue_mode": "external_track",
+        "prompt": "邮差翻过信封，看见明天的邮戳。先给信封近景，再切回他的表情。"
+      },
+      "output_slots": [
+        "mp4"
+      ]
+    },
+    {
+      "step_id": "s03-speech",
+      "kind": "speech",
+      "entity_id": "postman",
+      "shot_id": "s03",
+      "line_id": "s03-line1",
+      "depends_on": [],
+      "config": {
+        "voice": "__VOICE_ID__",
+        "text": "那我现在就出发。"
+      },
+      "output_slots": [
+        "mp3"
+      ]
+    },
+    {
+      "step_id": "s03-video",
+      "kind": "video",
+      "shot_id": "s03",
+      "depends_on": [
+        "postman-baseline",
+        "s03-speech"
+      ],
+      "config": {
+        "model": "__VIDEO_MODEL_ID__",
+        "mode": "omni",
+        "ratio": "9:16",
+        "duration": 10,
+        "dialogue_mode": "reference_audio",
+        "prompt": "他把信揣进口袋，转身朝着天亮的方向走去。 图1是邮差，音频1对应他唯一一句台词「那我现在就出发。」。"
+      },
+      "output_slots": [
+        "mp4"
+      ]
+    },
+    {
+      "step_id": "final-render",
+      "kind": "render",
+      "depends_on": [
+        "s01-speech",
+        "s01-video",
+        "s02-video",
+        "s03-speech",
+        "s03-video"
+      ],
+      "config": {
+        "format": "mp4-h264-aac",
+        "clips": [
+          {
+            "shot_id": "s01",
+            "from_step_id": "s01-video",
+            "output_slot": "mp4",
+            "in_ms": 0,
+            "out_ms": 10000
+          },
+          {
+            "shot_id": "s02",
+            "from_step_id": "s02-video",
+            "output_slot": "mp4",
+            "in_ms": 0,
+            "out_ms": 10000
+          },
+          {
+            "shot_id": "s03",
+            "from_step_id": "s03-video",
+            "output_slot": "mp4",
+            "in_ms": 0,
+            "out_ms": 10000
+          }
+        ],
+        "audio_tracks": [
+          {
+            "from_step_id": "s01-speech",
+            "output_slot": "mp3",
+            "start_ms": 1300,
+            "end_ms": 4500,
+            "role": "dialogue"
+          },
+          {
+            "from_step_id": "s03-speech",
+            "output_slot": "mp3",
+            "start_ms": 22500,
+            "end_ms": 25100,
+            "role": "dialogue"
+          }
+        ],
+        "captions": [
+          {
+            "text": "这封信是写给我的。",
+            "start_ms": 1300,
+            "end_ms": 4500
+          },
+          {
+            "text": "那我现在就出发。",
+            "start_ms": 22500,
+            "end_ms": 25100
+          }
+        ]
+      },
+      "output_slots": [
+        "mp4"
+      ]
+    },
+    {
+      "step_id": "final-publish",
+      "kind": "publish",
+      "depends_on": [
+        "final-render"
+      ],
+      "config": {
+        "title": "未来来信的邮差",
+        "source": {
+          "from_step_id": "final-render",
+          "output_slot": "mp4"
+        }
+      },
+      "output_slots": [
+        "asset"
+      ]
+    }
+  ]
+}

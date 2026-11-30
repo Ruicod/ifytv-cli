@@ -1,11 +1,10 @@
-// Package episode exports a local episode from ordered shots and timed dialogue.
+// Package episode exports a local episode from ordered clips and timed audio.
 package episode
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,26 +76,17 @@ func Export(ctx context.Context, specPath, outPath string) (Result, error) {
 		return result, fail("output_unwritable", "Cannot create a temporary directory beside the episode output.")
 	}
 	defer os.Remove(dir)
-	const voiceTrack = "dialogue.pcm"
-	const captions = "captions.srt"
+	const soundtrack = "episode.f32le"
 	const rendered = "episode.mp4"
-	voicePath := filepath.Join(dir, voiceTrack)
-	captionsPath := filepath.Join(dir, captions)
+	audioPath := filepath.Join(dir, soundtrack)
 	renderedPath := filepath.Join(dir, rendered)
-	defer os.Remove(voicePath)
-	defer os.Remove(captionsPath)
+	defer os.Remove(audioPath)
 	defer os.Remove(renderedPath)
 
-	if err := tools.mixDialogue(ctx, spec, voicePath); err != nil {
+	if err := tools.mixSoundtrack(ctx, spec, audioPath); err != nil {
 		return result, err
 	}
-	subtitleText := spec.subtitles()
-	if len(subtitleText) > 0 {
-		if err := os.WriteFile(captionsPath, []byte(subtitleText), 0600); err != nil {
-			return result, fail("output_unwritable", "Cannot write the temporary subtitles.")
-		}
-	}
-	if err := tools.render(ctx, spec, dir, voiceTrack, captions, rendered, len(subtitleText) > 0); err != nil {
+	if err := tools.render(ctx, spec, dir, soundtrack, rendered); err != nil {
 		return result, err
 	}
 	if err := tools.verifyMP4(ctx, spec, renderedPath); err != nil {
@@ -136,55 +126,6 @@ func syncOutput(path string) (int64, error) {
 		return 0, err
 	}
 	return info.Size(), closeErr
-}
-
-const (
-	sampleRate    = 48_000
-	channels      = 2
-	pcmBytesPerMS = sampleRate / 1000 * channels * 2
-)
-
-func (tools binaries) mixDialogue(ctx context.Context, spec episodeSpec, path string) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return fail("output_unwritable", "Cannot create the episode dialogue track.")
-	}
-	defer file.Close()
-	var offsetMS int
-	var position int64
-	for i, shot := range spec.Shots {
-		for j, cue := range shot.Dialogue {
-			start := int64(offsetMS+cue.StartMS) * pcmBytesPerMS
-			if err := addSilence(file, start-position); err != nil {
-				return fail("output_unwritable", "Cannot write the episode dialogue track.")
-			}
-			length, err := tools.decodeDialogue(ctx, file, cue, i, j)
-			if err != nil {
-				return err
-			}
-			position = start + length
-		}
-		offsetMS += shot.DurationMS
-	}
-	if err := addSilence(file, int64(spec.durationMS)*pcmBytesPerMS-position); err != nil {
-		return fail("output_unwritable", "Cannot finish the episode dialogue track.")
-	}
-	if err := file.Close(); err != nil {
-		return fail("output_unwritable", "Cannot save the episode dialogue track.")
-	}
-	return nil
-}
-
-func addSilence(file io.Writer, n int64) error {
-	var quiet [16 * 1024]byte
-	for n > 0 {
-		length := min(n, int64(len(quiet)))
-		if _, err := file.Write(quiet[:length]); err != nil {
-			return err
-		}
-		n -= length
-	}
-	return nil
 }
 
 func (spec episodeSpec) subtitles() string {

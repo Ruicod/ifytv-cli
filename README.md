@@ -123,7 +123,7 @@ ifytv video wait --run shot-07 --authorization-id '<本次ID>' --json
 
 逐镜合成模式需要配套开发版 CLI、站点的生图与配音授权，以及本机的 FFmpeg 和 ffprobe。`ifytv episode check --json` 可以检查导出环境。Agent 会复用已提供的素材和已完成的镜头。当前公开一行安装的 rc.5 支持前述单镜头功能。[整集操作说明](skills/ifytv/SKILL.md) · [站点接口约定](docs/cli-production-api.md)
 
-开发版 CLI 也提供云端整集入口，配套服务负责保存计划、报价、任务和成片。Dev 测试站点的匿名整集查询返回 HTTP 404。设备授权后的云端接口、完整出片与计费尚未验证。[云端整集编排接口变更单](docs/cli-orchestration-api.md)
+开发版 CLI 也提供云端整集入口，配套服务负责保存计划、报价、任务和成片。本地预检与合成可直接使用。云端实际可用性以站点授权后的接口回执及端到端验收为准。[云端整集编排接口](docs/cli-orchestration-api.md)
 
 ## 直接使用命令行
 
@@ -154,15 +154,27 @@ CLI 默认连接 IFYTV 官网。连接测试或自建站点时，将 `IFYTV_BASE
 这些命令需要站点实现整集接口，并使用原站点和项目的设备授权。将 `PROJECT`、`REVISION`、`RUN_ID`、`PLAN_HASH` 和报价值取自快照或回执。先保存两个不同的 UUID，分别标识计划和本次恢复操作。
 
 ```sh
+ifytv episode validate --spec "$PLAN" --json
+ifytv episode validate --spec "$PLAN" --project "$PROJECT" --authorization-id "$AUTH" --json
 ifytv episode plan --project "$PROJECT" --revision "$REVISION" --spec "$PLAN" --request-id "$PLAN_REQUEST" --authorization-id "$AUTH" --json
 ifytv episode status --project "$PROJECT" --run-id "$RUN_ID" --authorization-id "$AUTH" --json
 ifytv episode quote --project "$PROJECT" --run-id "$RUN_ID" --plan-hash "$PLAN_HASH" --authorization-id "$AUTH" --json
 ifytv episode resume --project "$PROJECT" --run-id "$RUN_ID" --revision "$REVISION" --plan-hash "$PLAN_HASH" --request-id "$RESUME_REQUEST" --quote-id "$QUOTE_ID" --currency "$CURRENCY" --budget-units "$BUDGET_UNITS" --authorization-id "$AUTH" --json
 ```
 
-报价只估价，无预扣。按站点返回的币种和额度单位填预算。有步骤费用未知时，报价会省略总额度上界。需要限制步骤时，在 `quote` 或 `resume` 中为每个步骤传一次 `--step-id`。按运行查询详情可传上一页的 `--cursor`。也可按 `--episode-id` 列出同一集的运行。
+报价只估价，无预扣。按站点返回的币种和额度单位填预算。有步骤费用未知时，报价会省略总额度上界。需要限制步骤时，在 `quote` 或 `resume` 中为每个步骤传一次 `--step-id`。按运行查询详情可传上一页的 `--cursor`。也可按 `--episode-id` 列出同一集的运行。支持事件接口的站点用 `episode events --after-seq` 增量追踪阶段。
 
 丢回执时保留原请求键。用 `episode status --request-id` 与原 `--operation` 查受理记录。已受理的回执绑定原请求键、操作、运行 ID 和原请求体 SHA-256，可以继续查原运行。仍为 `uncertain` 时继续核对，只有原操作仍获授权时，才给原 `plan` 或 `resume` 命令加 `--replay`，保持键和参数原样。若返回已封键的 `not_accepted`，核对后经授权才可另开操作。[请求恢复和回执字段](docs/cli-orchestration-api.md#开发版命令)
+
+### 模型预检、跨集资产与返修（开发版）
+
+先用 `capabilities search` 找当前账号可用的模型或音色，再用 `capabilities get` 查实际参数。用三镜示例编写计划。离线预检查字段、对白、素材槽和步骤依赖，带项目的预检还检查站点实际权限与模型参数。[三镜整集示例](skills/ifytv/examples/episode-plan.json) · [预检命令](skills/ifytv/references/production.md#从可用模型收敛到可执行计划)
+
+同一画布内的不同集可以复用角色、场景和道具。`library list` 查询项目母版，`library save` 登记采用的版本，`library attach` 挂载指定版本。已出片的镜头用 `episode review` 取得逐句结果，再用 `episode revise` 更新指定镜头。云端命令依赖对应站点接口。[资产与返修命令](skills/ifytv/references/production.md)
+
+本地 `episode export` 支持裁剪片段、保留原声、叠加音乐或音效和烧录对白字幕，最多 128 镜、20 分钟。`episode audit` 验证成片完整解码和实际长度，可选用本地模型做逐句转录。角色、音色和口型按独立观察核对，缺少证据的检查项标为未验证。[时间线规格与验收](skills/ifytv/references/production.md#本地可修订时间线)
+
+需要原生 MCP 工具的 Agent 可将 `ifytv mcp` 配置为 stdio 服务。它提供能力目录、画布快照、整集状态、报价和本地计划 JSON 预检。云工具沿用 CLI 的站点与设备授权 ID，建单与修改继续使用 CLI 工作流。[MCP 工具范围](docs/cli-orchestration-api.md#p2-宿主入口)
 
 ## 从源码开发
 

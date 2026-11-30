@@ -44,13 +44,14 @@ ifytv episode quote --project "$PROJECT" --run-id "$RUN_ID" --plan-hash "$PLAN_H
 ifytv episode resume --project "$PROJECT" --run-id "$RUN_ID" --revision "$REVISION" --plan-hash "$PLAN_HASH" --request-id "$RESUME_REQUEST" --quote-id "$QUOTE_ID" --currency "$CURRENCY" --budget-units "$BUDGET_UNITS" --authorization-id "$AUTH" --json
 ifytv episode status --project "$PROJECT" --run-id "$RUN_ID" --authorization-id "$AUTH" --json
 ifytv episode status --project "$PROJECT" --run-id "$RUN_ID" --cursor "$CURSOR" --authorization-id "$AUTH" --json
+ifytv episode events --project "$PROJECT" --run-id "$RUN_ID" --after-seq "$EVENT_SEQ" --authorization-id "$AUTH" --json
 ifytv episode status --project "$PROJECT" --request-id "$REQUEST_ID" --operation "$OPERATION" --authorization-id "$AUTH" --json
 ```
 
 1. **查原集。** `EPISODE_ID` 是作品持续使用的 UUID。有云端运行时读取原 `RUN_ID`。本地记录丢失时可省略 `--episode-id` 列该项目的运行，再按实际剧集核对。列表回 `episode_runs.items[]`。只有空白计划或已确认的新版本才规划下一次写入。商定新的场次/镜头范围之后固定 UUID 与计划版本，不重建整个原画布。
 2. **保存计划。** `PLAN` 是云端计划 JSON，和本地 `episode export` 规格分开。`PLAN_REQUEST` 是提交前已落盘的独立 UUID。`episode plan` 仅保存计划。回执 `episode_run` 给实际 `run_id`、`revision`、`plan_hash`、`next_action` 和镜头绑定。遇到版本冲突重新读快照，识别用户变化后再决定是否提交新计划。任何新尝试先核对原请求。
 3. **报价和恢复。** 以原计划散列报价。`episode_quote` 给 `quote_id`、`currency`、`lines[]`、`expires_at` 和可证明时的 `max_total_units`。`BUDGET_UNITS` 是获准的同币种整数上限。上界未知、报价过期或超过批准额度时，保留计划及原运行，不开始新付费操作。允许继承已批准的额度时可省略新的 `--currency`/`--budget-units`，由站点验证原批准。需要只处理部分步骤时，在报价和恢复的命令中重复传相同的 `--step-id`。`RESUME_REQUEST` 是这次动作独立、已落盘的 UUID。
-4. **跟进原运行。** `next_action.type` 为 `poll` 时按 `poll_after_seconds`（如有）有界查询。`reconcile` 先核对原受理和计费。`authorize` 处理权限，`fix_input` 只修所报输入，`review` 处理候选或质检。`execute` 表示可按现行计划、报价和授权发起动作。`done` 时查实际终态。等待结束只续查同一 `RUN_ID`。结果确认成功时使用 `artifact.node_id`、`artifact.asset_id` 以及返回的原卡 `project_url`。需要下载时，对该资产用 `canvas fetch`。按主流程逐句检查成片。
+4. **跟进原运行。** `next_action.type` 为 `poll` 时按 `poll_after_seconds`（如有）有界查询。支持事件读取的站点可用 `episode events` 增量追踪。 `EVENT_SEQ` 首次为 0，以后保存收到的 `next_seq`。收到 `snapshot_required: true` 重新查完整状态。`reconcile` 先核对原受理和计费。`authorize` 处理权限，`fix_input` 只修所报输入，`review` 处理候选或质检。`execute` 表示可按现行计划、报价和授权发起动作。`done` 时查实际终态。等待结束只续查同一 `RUN_ID`。结果确认成功时使用 `artifact.node_id`、`artifact.asset_id` 以及返回的原卡 `project_url`。需要下载时，对该资产用 `canvas fetch`。按主流程逐句检查成片。
 5. **保存回执。** 在 `state/episode.json` 保存 `episode_id`、`run_id`、`plan_version`、`plan_hash`、`revision`、`quote_id`、`billing`、`artifact`、`next_action`。在 `state/tasks.json` 保存步骤 ID、任务 ID、节点 ID、状态和原请求。`REQUEST_ID` 和 `OPERATION` 取该次请求原值（`plan` 或 `resume`）。回执丢失后用这组值查询 `episode_runs.lookup_state`。已受理的回执带原请求摘要。只有同设备的请求记录匹配、回查仍不确定且原授权足以覆盖首次执行时，才给原 `plan` 或 `resume` 加 `--replay`。服务端确认 `not_accepted` 并封闭原键后，才评估下一次获准提交。
 
 ### 云端计划字段
@@ -87,4 +88,4 @@ ifytv episode status --project "$PROJECT" --request-id "$REQUEST_ID" --operation
 {"ratio":"9:16","shots":[{"video":"shots/s01.mp4","duration_ms":10000,"dialogue":[{"audio":"assets/dialogue/line01.mp3","start_ms":500,"end_ms":4000,"text":"最后一封信，是寄给我的。"}]},{"video":"shots/s02.mp4","duration_ms":10000},{"video":"shots/s03.mp4","duration_ms":10000}]}
 ```
 
-支持 `9:16`/`16:9`，至多 24 镜、128 条对白、120 秒。按实测长度匹配镜头和台词区间。对白不得重叠或移到镜头之外。当前导出器以独立对白音轨为声源，烧录同一批对白的字幕，不自动保留片段音频、场景音效或混音。用户要求原声时，确认是否有可单独交付的完整片段，或使用已提供的合适剪辑能力保留原声；当前 `episode export` 的结果不可冒充原声成片。预检验证 FFmpeg 与 ffprobe 等本地工具，仍要检查本次字幕字体实际呈现。
+支持 `9:16`/`16:9`，至多 128 镜、1024 条对白、20 分钟。旧 `shots` 规格沿用独立对白音轨和烧录字幕。需要原声、音乐、音效或裁剪时用 [可修订时间线](production.md#本地可修订时间线) 的 `clips` 与 `audio_tracks`。对白不能移到镜头之外。按实测长度核对区间与字幕呈现。

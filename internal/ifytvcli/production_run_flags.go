@@ -8,17 +8,19 @@ import (
 )
 
 type productionRunOptions struct {
-	runID     string
-	episodeID string
-	requestID string
-	operation string
-	cursor    string
-	planHash  string
-	quoteID   string
-	currency  string
-	budget    *int64
-	steps     []string
-	replay    bool
+	runID      string
+	episodeID  string
+	requestID  string
+	operation  string
+	cursor     string
+	planHash   string
+	quoteID    string
+	currency   string
+	budget     *int64
+	steps      []string
+	replay     bool
+	afterSeq   uint64
+	eventLimit int
 }
 
 func isProductionRunCommand(command string) bool {

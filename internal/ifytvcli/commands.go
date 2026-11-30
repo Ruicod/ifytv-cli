@@ -14,11 +14,14 @@ import (
 	"time"
 
 	"github.com/Ruicod/ifytv-cli/internal/episode"
+	"github.com/Ruicod/ifytv-cli/internal/episodeqa"
 	"github.com/Ruicod/ifytv-cli/internal/install"
 )
 
 const help = `ifytv install [--agent auto|codex|claude-code|cursor|gemini-cli|github-copilot|opencode|windsurf|kiro-cli|openclaw|both] [--json]
 ifytv models [--json]
+ifytv capabilities search [--kind model|node|template|voice] [--query TEXT] [--accepts TYPE] [--produces TYPE] [--cursor CURSOR] [--limit N] --authorization-id ID [--json]
+ifytv capabilities get --kind model|node|template|voice --id ID --authorization-id ID [--json]
 ifytv auth login [--json]
 ifytv auth wait [--authorization-id ID] [--timeout DURATION] [--json]
 ifytv auth status [--json]
@@ -38,11 +41,21 @@ ifytv media generate --project UUID|URL --spec FILE --run NAME --out FILE --auth
 ifytv media fetch --project UUID|URL --kind image|speech --task UUID --out FILE --authorization-id ID [--timeout DURATION] [--json]
 ifytv episode check [--json]
 ifytv episode export --spec FILE --out FILE [--json]
+ifytv episode audit --spec FILE [--json]
+ifytv episode validate --spec FILE [--project UUID|URL --authorization-id ID] [--json]
+ifytv episode revise --project UUID|URL --run-id UUID --revision N --plan-hash SHA256 --spec FILE --request-id UUID --authorization-id ID [--json]
+ifytv episode review --project UUID|URL --run-id UUID (--check-id UUID | --spec FILE --request-id UUID) --authorization-id ID [--json]
+ifytv episode events --project UUID|URL --run-id UUID [--after-seq N] [--limit N] --authorization-id ID [--json]
+ifytv episode render-status --project UUID|URL --run-id UUID --render-id UUID --authorization-id ID [--json]
 ifytv episode plan --project UUID|URL --revision N --spec FILE --request-id UUID [--replay] --authorization-id ID [--json]
 ifytv episode status --project UUID|URL [--run-id UUID | --episode-id UUID | --request-id UUID --operation plan|resume|render|publish] [--cursor CURSOR] --authorization-id ID [--json]
 ifytv episode quote --project UUID|URL --run-id UUID --plan-hash SHA256 [--step-id ID] --authorization-id ID [--json]
 ifytv episode resume --project UUID|URL --run-id UUID --revision N --plan-hash SHA256 --request-id UUID [--quote-id UUID] [--currency CODE --budget-units N] [--step-id ID] [--replay] --authorization-id ID [--json]
 ifytv media publish --project UUID|URL --run NAME --file MP4 --authorization-id ID [--json]
+ifytv library list --project UUID|URL [--kind character|location|prop] [--query TEXT] [--cursor CURSOR] --authorization-id ID [--json]
+ifytv library save --project UUID|URL --spec FILE --request-id UUID --authorization-id ID [--json]
+ifytv library attach --project UUID|URL --entity ID --version N --request-id UUID --authorization-id ID [--json]
+ifytv mcp
 ifytv --version
 
 Install copies this executable and its Agent Skill for the current user.
@@ -76,6 +89,9 @@ type options struct {
 	autoProject, noCanvas                        bool
 	interval, timeout                            time.Duration
 	production                                   productionRunOptions
+	catalog                                      capabilityCatalogOptions
+	library                                      libraryOptions
+	reviewID, renderID                           string
 }
 
 func projectTarget(value string) (string, *failure) {
@@ -109,16 +125,20 @@ func parseArgs(args []string) (options, *failure) {
 	}
 	o.command = args[0]
 	args = args[1:]
-	if (o.command == "video" || o.command == "canvas" || o.command == "auth" || o.command == "media" || o.command == "episode") && len(args) > 0 {
-		o.command += " " + args[0]
-		args = args[1:]
+	switch o.command {
+	case "video", "canvas", "auth", "media", "episode", "capabilities", "library":
+		if len(args) > 0 {
+			o.command += " " + args[0]
+			args = args[1:]
+		}
 	}
 	f := flag.NewFlagSet("ifytv", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	projectRequested := false
 	canvasRead := o.command == "canvas inspect" || o.command == "canvas fetch"
 	productionRun := isProductionRunCommand(o.command)
-	if canvasRead || productionRun || o.command == "video create" || o.command == "canvas import" || o.command == "media generate" || o.command == "media fetch" || o.command == "media publish" {
+	projectExtension, capabilityCommand := isProjectExtension(o.command), isCapabilityCommand(o.command)
+	if canvasRead || productionRun || projectExtension || o.command == "video create" || o.command == "canvas import" || o.command == "media generate" || o.command == "media fetch" || o.command == "media publish" {
 		f.Func("project", "", func(value string) error {
 			if projectRequested && value != o.project {
 				return errors.New("conflicting projects")
@@ -129,7 +149,8 @@ func parseArgs(args []string) (options, *failure) {
 	}
 	switch o.command {
 	case "auth wait", "video create", "video status", "video wait", "video download", "canvas import", "canvas create", "canvas workspaces", "canvas inspect", "canvas fetch", "media capabilities", "media generate", "media fetch", "media publish",
-		"episode plan", "episode status", "episode quote", "episode resume":
+		"episode plan", "episode status", "episode quote", "episode resume", "episode validate", "episode revise", "episode review", "episode events", "episode render-status",
+		"capabilities search", "capabilities get", "library list", "library save", "library attach":
 		f.Func("authorization-id", "", func(id string) error {
 			if !validRunScope(id) || (o.authorizationID != "" && o.authorizationID != id) {
 				return errors.New("invalid authorization ID")
@@ -148,7 +169,8 @@ func parseArgs(args []string) (options, *failure) {
 		})
 	}
 	switch o.command {
-	case "--help", "-h", "help", "video --help", "canvas --help", "auth --help", "video -h", "canvas -h", "auth -h", "media --help", "media -h", "episode --help", "episode -h":
+	case "--help", "-h", "help", "video --help", "canvas --help", "auth --help", "video -h", "canvas -h", "auth -h", "media --help", "media -h", "episode --help", "episode -h",
+		"capabilities --help", "capabilities -h", "library --help", "library -h":
 		o.command = "help"
 	case "--version", "models", "auth login", "auth status", "auth logout", "canvas workspaces", "media capabilities", "episode check":
 	case "canvas inspect", "canvas fetch":
@@ -159,8 +181,12 @@ func parseArgs(args []string) (options, *failure) {
 	case "episode export":
 		f.StringVar(&o.spec, "spec", "", "")
 		f.StringVar(&o.out, "out", "", "")
+	case "episode audit":
+		f.StringVar(&o.spec, "spec", "", "")
 	case "episode plan", "episode status", "episode quote", "episode resume":
 		addProductionRunFlags(f, &o)
+	case "episode validate", "episode revise", "episode review", "episode events", "episode render-status", "capabilities search", "capabilities get", "library list", "library save", "library attach":
+		addProductionExtensionFlags(f, &o)
 	case "media generate", "media fetch":
 		if o.command == "media generate" {
 			f.StringVar(&o.spec, "spec", "", "")
@@ -216,7 +242,8 @@ func parseArgs(args []string) (options, *failure) {
 	if o.run != "" && (!runNamePattern.MatchString(o.run) || strings.TrimSpace(o.run) != o.run) {
 		return o, fail("invalid_run", "Use a run name of up to 128 letters, numbers, spaces, dots, dashes or underscores.")
 	}
-	if (canvasRead || productionRun || strings.HasPrefix(o.command, "media ")) && o.authorizationID == "" {
+	if (canvasRead || productionRun || capabilityCommand || (projectExtension && o.command != "episode validate") ||
+		strings.HasPrefix(o.command, "media ")) && o.authorizationID == "" {
 		return o, fail("usage", "Supply --authorization-id ID from this browser approval.")
 	}
 	switch o.command {
@@ -233,8 +260,16 @@ func parseArgs(args []string) (options, *failure) {
 		if o.spec == "" || o.out == "" {
 			return o, fail("usage", "Episode export requires --spec FILE and --out FILE.")
 		}
+	case "episode audit":
+		if o.spec == "" {
+			return o, fail("usage", "Episode audit requires --spec FILE.")
+		}
 	case "episode plan", "episode status", "episode quote", "episode resume":
 		if problem := validateProductionRunOptions(&o); problem != nil {
+			return o, problem
+		}
+	case "episode validate", "episode revise", "episode review", "episode events", "episode render-status", "capabilities search", "capabilities get", "library list", "library save", "library attach":
+		if problem := validateProductionExtensionOptions(&o); problem != nil {
 			return o, problem
 		}
 	case "media generate", "media publish", "media fetch":
@@ -341,6 +376,10 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, versi
 			result.Installation, problem = installCommand(o.agent)
 		case "episode check", "episode export":
 			result, problem = episodeCommand(ctx, o)
+		case "episode validate-local":
+			result, problem = validateEpisodePlan(ctx, nil, o)
+		case "episode audit":
+			result, problem = auditEpisode(ctx, o.spec)
 		default:
 			key := os.Getenv("IFYTV_API_KEY")
 			secrets = append(secrets, key)
@@ -348,7 +387,7 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, versi
 			c, problem = newClient(os.Getenv("IFYTV_BASE_URL"), key, o.command != "models")
 			if problem == nil {
 				c.progress = stderr
-				if o.command == "canvas inspect" || o.command == "canvas fetch" || isProductionRunCommand(o.command) {
+				if o.command == "canvas inspect" || o.command == "canvas fetch" || isProductionRunCommand(o.command) || isProjectExtension(o.command) {
 					c.addCanvasLocation(&result, o.project, "")
 				}
 				result, problem = c.runCommand(ctx, o, result)
@@ -398,6 +437,21 @@ func episodeCommand(ctx context.Context, o options) (output, *failure) {
 	return result, fail("episode_export_failed", "Could not export the episode.")
 }
 
+func auditEpisode(ctx context.Context, spec string) (output, *failure) {
+	report, err := episodeqa.Audit(ctx, spec)
+	if err == nil {
+		return output{EpisodeAudit: &report, Task: Task{Status: report.Status}}, nil
+	}
+	if ctx.Err() != nil {
+		return output{}, contextFailure(ctx)
+	}
+	var problem *episodeqa.Error
+	if errors.As(err, &problem) {
+		return output{}, fail(problem.Code, problem.Message)
+	}
+	return output{}, fail("episode_audit_failed", "Could not inspect the local episode.")
+}
+
 func installCommand(agent string) (*install.Result, *failure) {
 	home, portable, err := install.UserHome()
 	if err != nil {
@@ -435,6 +489,26 @@ func (c *client) execute(ctx context.Context, o options) (output, *failure) {
 		return c.publishEpisode(ctx, o)
 	case "episode plan", "episode status", "episode quote", "episode resume":
 		return c.productionRunCommand(ctx, o)
+	case "episode validate":
+		return validateEpisodePlan(ctx, c, o)
+	case "episode revise":
+		return c.reviseEpisode(ctx, o)
+	case "episode review":
+		return c.reviewEpisode(ctx, o)
+	case "episode events":
+		return c.readEpisodeEvents(ctx, o)
+	case "episode render-status":
+		return c.readEpisodeRender(ctx, o)
+	case "library list", "library save", "library attach":
+		return c.libraryCommand(ctx, o)
+	case "capabilities search":
+		page, problem := c.searchCapabilityCatalog(ctx, o, o.catalog)
+		result.CapabilityCatalog = page
+		return result, problem
+	case "capabilities get":
+		detail, problem := c.readCapabilityCatalog(ctx, o, o.catalog)
+		result.Capability = detail
+		return result, problem
 	case "canvas create":
 		return c.createCanvasForRun(ctx, o)
 	case "canvas inspect":

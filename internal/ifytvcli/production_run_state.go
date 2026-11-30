@@ -46,7 +46,7 @@ func (f *stateFile) loadProductionRequest() (*productionRequestRecord, *failure)
 	return &record, nil
 }
 
-func (c *client) mutateProductionRun(ctx context.Context, o options, postPath string, payload []byte, want productionRunIdentity) (*productionRun, *failure) {
+func (c *client) mutateProductionRun(ctx context.Context, o options, postPath string, payload []byte, want productionRunIdentity, validateNew func() *failure) (*productionRun, *failure) {
 	path := productionRunsPath(want.projectID)
 	id, operation := o.production.requestID, strings.TrimPrefix(o.command, "episode ")
 	// A refreshed device approval for the original account uses the same
@@ -96,6 +96,11 @@ func (c *client) mutateProductionRun(ctx context.Context, o options, postPath st
 	} else {
 		if o.production.replay {
 			return nil, fail("episode_request_not_saved", "No original request is saved on this device. Look up the original request ID with episode status.")
+		}
+		if validateNew != nil {
+			if problem := validateNew(); problem != nil {
+				return nil, problem
+			}
 		}
 		record = &productionRequestRecord{Version: 1, RequestHash: requestHash}
 		if problem := file.writeJSON(record, writeError); problem != nil {

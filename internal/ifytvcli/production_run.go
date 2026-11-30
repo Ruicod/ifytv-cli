@@ -1,17 +1,16 @@
 package ifytvcli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Ruicod/ifytv-cli/internal/productionplan"
 )
 
 type productionRun struct {
@@ -101,16 +100,6 @@ type productionResumeRequest struct {
 	QuoteID          string            `json:"quote_id,omitempty"`
 	Budget           *productionBudget `json:"budget,omitempty"`
 	StepIDs          []string          `json:"step_ids,omitempty"`
-}
-
-type productionPlan struct {
-	EpisodeID   string            `json:"episode_id"`
-	PlanVersion uint64            `json:"plan_version"`
-	Ratio       string            `json:"ratio"`
-	Scenes      []json.RawMessage `json:"scenes"`
-	Entities    []json.RawMessage `json:"entities"`
-	Shots       []json.RawMessage `json:"shots"`
-	Steps       []json.RawMessage `json:"steps"`
 }
 
 type productionRunIdentity struct {
@@ -245,38 +234,6 @@ func validProductionCursor(value string) bool {
 	return len(value) <= 4096 && utf8.ValidString(value) && strings.IndexFunc(value, unicode.IsControl) == -1
 }
 
-func readEpisodePlan(path string) (productionPlan, json.RawMessage, *failure) {
-	var plan productionPlan
-	f, err := os.Open(path)
-	if err != nil {
-		return plan, nil, fail("spec_unreadable", "Cannot open the episode plan supplied with --spec.")
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return plan, nil, fail("invalid_episode_plan", "Supply an episode plan as a readable regular JSON file.")
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxJSONBytes+1))
-	raw = bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
-	if err != nil || len(raw) > maxJSONBytes || !utf8.Valid(raw) {
-		return plan, nil, fail("invalid_episode_plan", "Use a UTF-8 episode plan JSON file of at most 4 MiB.")
-	}
-	if json.Unmarshal(raw, &plan) != nil || !validUUID(plan.EpisodeID) || plan.PlanVersion == 0 ||
-		(plan.Ratio != "9:16" && plan.Ratio != "16:9") || plan.Scenes == nil ||
-		plan.Entities == nil || plan.Shots == nil || plan.Steps == nil {
-		return plan, nil, fail("invalid_episode_plan", "Use episode_id, plan_version, ratio and arrays for scenes, entities, shots and steps.")
-	}
-	for _, rows := range [][]json.RawMessage{plan.Scenes, plan.Entities, plan.Shots, plan.Steps} {
-		for _, row := range rows {
-			if !jsonObject(row) {
-				return plan, nil, fail("invalid_episode_plan", "The items in an episode plan must be JSON objects.")
-			}
-		}
-	}
-	plan.EpisodeID = strings.ToLower(plan.EpisodeID)
-	return plan, raw, nil
-}
-
 func (c *client) productionRunCommand(ctx context.Context, o options) (output, *failure) {
 	p := o.production
 	result := output{RequestID: p.requestID}
@@ -314,11 +271,22 @@ func (c *client) productionRunCommand(ctx context.Context, o options) (output, *
 		}
 	case "episode plan", "episode resume":
 		var payload []byte
+		var validateNew func() *failure
 		postPath := path
 		if o.command == "episode plan" {
-			plan, raw, specProblem := readEpisodePlan(o.spec)
+			raw, specProblem := readWorkflowSpec(o.spec, "invalid_episode_plan")
 			if specProblem != nil {
 				return result, specProblem
+			}
+			plan, specProblem := productionPlanIdentity(raw)
+			if specProblem != nil {
+				return result, specProblem
+			}
+			validateNew = func() *failure {
+				if _, err := productionplan.Validate(raw); err != nil {
+					return fail("invalid_episode_plan", err.Error())
+				}
+				return nil
 			}
 			want.episodeID, want.planVersion = plan.EpisodeID, plan.PlanVersion
 			payload, _ = json.Marshal(struct {
@@ -336,17 +304,13 @@ func (c *client) productionRunCommand(ctx context.Context, o options) (output, *
 			payload, _ = json.Marshal(request)
 		}
 		var run *productionRun
-		run, problem = c.mutateProductionRun(ctx, o, postPath, payload, want)
+		run, problem = c.mutateProductionRun(ctx, o, postPath, payload, want, validateNew)
 		if run != nil {
 			c.addProductionRun(&result, run)
 		}
 	}
 	if problem != nil {
-		c.addProjectConsent(&result, problem)
-		if problem.HTTPStatus == http.StatusNotFound && problem.Code == "http_error" {
-			problem.Code = "episode_orchestration_unavailable"
-			problem.Message = "This site has not exposed cloud episode orchestration to this device. Keep the project and request IDs."
-		}
+		problem = c.workflowFailure(&result, problem)
 	}
 	return result, problem
 }

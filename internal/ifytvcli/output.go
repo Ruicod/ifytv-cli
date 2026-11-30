@@ -12,7 +12,9 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/Ruicod/ifytv-cli/internal/episodeqa"
 	"github.com/Ruicod/ifytv-cli/internal/install"
+	"github.com/Ruicod/ifytv-cli/internal/productionplan"
 )
 
 type failure struct {
@@ -72,6 +74,17 @@ type output struct {
 	EpisodeRun         *productionRun               `json:"episode_run,omitempty"`
 	EpisodeRuns        *productionRunList           `json:"episode_runs,omitempty"`
 	EpisodeQuote       *productionRunQuote          `json:"episode_quote,omitempty"`
+	EpisodePlan        *productionplan.Summary      `json:"episode_plan,omitempty"`
+	EpisodePreflight   *planPreflight               `json:"episode_preflight,omitempty"`
+	EpisodeEdit        *productionRunEdit           `json:"episode_edit,omitempty"`
+	EpisodeReview      *productionReview            `json:"episode_review,omitempty"`
+	EpisodeRender      *productionRender            `json:"episode_render,omitempty"`
+	EpisodeEvents      *productionEventPage         `json:"episode_events,omitempty"`
+	EpisodeAudit       *episodeqa.Report            `json:"episode_audit,omitempty"`
+	Library            *libraryPage                 `json:"library,omitempty"`
+	LibraryAsset       *libraryAsset                `json:"library_asset,omitempty"`
+	CapabilityCatalog  *capabilityCatalogPage       `json:"capability_catalog,omitempty"`
+	Capability         *capabilityCatalogDetail     `json:"capability,omitempty"`
 	MediaCapabilities  *productionMediaCapabilities `json:"media_capabilities,omitempty"`
 	Models             *[]capability                `json:"models,omitempty"`
 	Version            string                       `json:"version,omitempty"`
@@ -153,8 +166,49 @@ func render(stdout, stderr io.Writer, result output, jsonMode bool, secrets ...s
 	if snapshot := result.Canvas; snapshot != nil {
 		lines = append(lines, fmt.Sprintf("Canvas %s, revision %d, %d nodes. Use --json for the full snapshot.", snapshot.Title, snapshot.Revision, len(snapshot.Nodes)))
 	}
-	if result.Status == "ready" {
+	if plan := result.EpisodePlan; plan != nil {
+		lines = append(lines, fmt.Sprintf("Episode plan %s v%d: %d shots and %d steps", plan.EpisodeID, plan.PlanVersion, plan.ShotCount, plan.StepCount))
+	} else if result.Status == "ready" {
 		lines = append(lines, "Episode export tools are ready.")
+	}
+	if result.EpisodePreflight != nil {
+		for _, issue := range result.EpisodePreflight.Errors {
+			lines = append(lines, issue.Path+": "+issue.Code)
+		}
+	}
+	if result.EpisodeReview != nil {
+		lines = append(lines, "Episode review "+result.EpisodeReview.CheckID+" "+result.EpisodeReview.Status)
+	}
+	if result.EpisodeRender != nil {
+		lines = append(lines, "Episode render "+result.EpisodeRender.RenderID+" "+result.EpisodeRender.Status)
+	}
+	if result.EpisodeEvents != nil {
+		for _, event := range result.EpisodeEvents.Events {
+			lines = append(lines, fmt.Sprintf("%d %s %s", event.Seq, event.Type, event.StepID))
+		}
+		if *result.EpisodeEvents.SnapshotRequired {
+			lines = append(lines, "Read the complete episode status before polling again.")
+		}
+	}
+	if result.EpisodeAudit != nil {
+		lines = append(lines, "Episode audit "+result.EpisodeAudit.Status+" (see --json for line results)")
+	}
+	if result.Library != nil {
+		for _, entry := range result.Library.Items {
+			lines = append(lines, fmt.Sprintf("%s v%d  %s", entry.EntityID, entry.Version, entry.Name))
+		}
+	}
+	if result.LibraryAsset != nil {
+		entry := result.LibraryAsset
+		lines = append(lines, fmt.Sprintf("%s v%d  %s", entry.EntityID, entry.Version, entry.Name))
+	}
+	if result.CapabilityCatalog != nil {
+		for _, capability := range result.CapabilityCatalog.Items {
+			lines = append(lines, capability.Kind+" "+capability.ID+"  "+capability.Title)
+		}
+	}
+	if result.Capability != nil {
+		lines = append(lines, result.Capability.Kind+" "+result.Capability.ID+" (see --json for schemas)")
 	}
 	if result.EpisodeRun != nil {
 		lines = append(lines, "Episode run "+result.EpisodeRun.RunID+" "+result.EpisodeRun.Status)
