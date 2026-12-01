@@ -100,10 +100,21 @@ ifytv canvas fetch --project "$PROJECT" --asset "$ASSET" --out "$OUT" --authoriz
 | 音频（音乐） | `mode:"music"`、`text` 为要演唱的歌词（最多 4000 字），可选 `style` 描述曲风和配器、`emotion`。仅当该音色详情 `features.music` 为 `true`。产出是按歌词演唱的 MP3，不是纯配乐。 |
 | 音频（音色生成） | `mode:"design"`、`text` 为要朗读的文本、`voice_design` 描述想要的音色（最多 4000 字）。仅当 `features.voice_design` 为 `true`。 |
 | 音频（克隆） | `mode:"clone"`、`text` 为要朗读的文本、`reference_asset_id` 为本项目的 MP3 或 WAV 素材 UUID（约 7.5 MB 以内）。仅当 `features.voice_clone` 为 `true`。 |
-| 视频 | `mode`、`prompt`、`duration`（秒）、`ratio`，可选 `resolution`、`face_check`、`generate_audio`、`dialogue_mode`、`require_lip_sync`，以及 `image_asset_ids[]`、`video_asset_ids[]`、`audio_asset_ids[]`，合计最多 20 个。 |
+| 视频 | `mode`、`prompt`、`duration`（秒）、`ratio`、`dialogue_mode`（必填），可选 `resolution`、`face_check`、`generate_audio`、`require_lip_sync`，以及 `image_asset_ids[]`、`video_asset_ids[]`、`audio_asset_ids[]`，合计最多 20 个。 |
+
+视频的 `mode`、`ratio`、`resolution` 和时长范围取 `capabilities get --kind model` 返回的 `input_schema`，不取 `canvas models` 里的网页写法。`dialogue_mode` 缺失时站点直接返回 `invalid_request`，不指出缺哪个字段。
+
+| `dialogue_mode` | 含义 |
+| --- | --- |
+| `external_track` | 对白另作音轨，成片时这段视频的原声静音。没有参考音频时用它。 |
+| `reference_audio` | 用 `audio_asset_ids[]` 里的录音或配音驱动画面。至少要有一个音频素材，且不能把 `generate_audio` 设为 `false`。仅当该模型的 `input_schema` 列出此值。 |
 
 ```json
 {"prompt":"邮差翻过信封，看到明天的邮戳，近景","ratio":"9:16","image_size":"2K","reference_asset_ids":["db554bb8-cc31-4279-8fad-5c0f1e816e99"]}
+```
+
+```json
+{"mode":"text_to_video","prompt":"邮差推门走进雨后的小巷，近景","duration":4,"ratio":"16:9","resolution":"480p","dialogue_mode":"external_track"}
 ```
 
 `canvas generate` 的 `--currency` 和 `--budget-units` 取报价的 `currency` 和用户批准的整数上限，上限不低于 `max_units`。报价与提交必须用同一 `--revision`、`--model` 和同一份输入，画布在两者之间被改动时重读快照并重新报价。`node_run.status` 为 `queued`、`submitting`、`running`、`saving` 或 `uncertain` 时续查原运行。`succeeded` 后 `asset_ids` 是落在原卡的素材。`failed` 时命令返回 `canvas_node_run_failed`，原因在顶层 `error_code`。
