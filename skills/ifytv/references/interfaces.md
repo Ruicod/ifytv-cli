@@ -79,7 +79,7 @@ ifytv canvas fetch --project "$PROJECT" --asset "$ASSET" --out "$OUT" --authoriz
 | --- | --- |
 | 文本 | `model`、`textCount`、`reasoningEffort`、`fontSize` |
 | 图片 | `model`、`size`、`quality`、`count`、`background`、`generationType`、`imageStyle`、`imagePreset` |
-| 音频 | `model`、`audioVoice`、`audioCardMode`（`tts`、`design`、`clone`、`music`）、`audioFormat`、`audioSpeed`、`audioEmotion`、`audioVolume`、`audioPitch`、`audioPolyphone`、`audioInstructions`、`lyrics`、`voiceText` |
+| 音频 | `model`、`audioVoice`、`audioCardMode`（`tts`、`design`、`clone`、`music`）、`audioFormat`（`mp3`、`wav`）、`audioSpeed`、`audioEmotion`、`audioVolume`、`audioPitch`、`audioPolyphone`、`audioInstructions`、`lyrics`、`voiceText` |
 | 视频 | `model`、`size`、`vquality`、`seconds`、`videoCardMode`、`cliVideoMode`、`generateAudio`、`watermark`、`faceCheck` |
 
 ```json
