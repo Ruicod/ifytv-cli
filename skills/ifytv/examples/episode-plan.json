@@ -1,6 +1,8 @@
 {
   "episode_id": "15917ac9-3fdf-4909-8378-8bb6f2fc9984",
   "plan_version": 1,
+  "workflow": "canvas-native-v1",
+  "canvas_phase": "production",
   "ratio": "9:16",
   "scenes": [
     {

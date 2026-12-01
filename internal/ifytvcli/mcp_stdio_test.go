@@ -85,10 +85,11 @@ func TestMCPStdioNegotiatesLegacyAndListsNarrowTools(t *testing.T) {
 			} `json:"inputSchema"`
 		} `json:"tools"`
 	}
-	if err := json.Unmarshal(messages[2].Result, &list); err != nil || len(list.Tools) != 6 {
+	if err := json.Unmarshal(messages[2].Result, &list); err != nil || len(list.Tools) != 8 {
 		t.Fatalf("unexpected tools list: %s (%v)", messages[2].Result, err)
 	}
 	allowed := map[string]bool{"capabilities_search": true, "capabilities_get": true, "canvas_inspect": true,
+		"canvas_list": true, "canvas_access": true,
 		"episode_status": true, "episode_quote": true, "episode_validate": true}
 	for _, tool := range list.Tools {
 		if !allowed[tool.Name] || tool.InputSchema.Type != "object" || tool.InputSchema.AdditionalProperties == nil ||

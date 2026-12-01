@@ -14,10 +14,18 @@ import (
 // MaxBytes is the maximum UTF-8 plan JSON size, excluding an optional BOM.
 const MaxBytes = 4 << 20
 
+const (
+	CanvasNativeWorkflow = "canvas-native-v1"
+	CanvasDraft          = "draft"
+	CanvasProduction     = "production"
+)
+
 // Summary identifies a validated plan without changing its original JSON.
 type Summary struct {
 	EpisodeID   string `json:"episode_id"`
 	PlanVersion uint64 `json:"plan_version"`
+	Workflow    string `json:"workflow,omitempty"`
+	CanvasPhase string `json:"canvas_phase,omitempty"`
 	Ratio       string `json:"ratio"`
 	SceneCount  int    `json:"scene_count"`
 	EntityCount int    `json:"entity_count"`
@@ -63,6 +71,8 @@ func Validate(data []byte) (Summary, error) {
 	id := required[string](&root, "episode_id")
 	version := required[uint64](&root, "plan_version")
 	ratio := required[string](&root, "ratio")
+	workflow := optional[string](&root, "workflow")
+	phase := optional[string](&root, "canvas_phase")
 	scenes := required[[]json.RawMessage](&root, "scenes")
 	entities := required[[]json.RawMessage](&root, "entities")
 	shots := required[[]json.RawMessage](&root, "shots")
@@ -76,9 +86,19 @@ func Validate(data []byte) (Summary, error) {
 		return Summary{}, invalid("plan_version", "must be a positive integer")
 	case ratio != "9:16" && ratio != "16:9":
 		return Summary{}, invalid("ratio", "must be 9:16 or 16:9")
+	case workflow != "" && workflow != CanvasNativeWorkflow:
+		return Summary{}, invalid("workflow", "must be canvas-native-v1")
+	case !ValidCanvasWorkflow(workflow, phase):
+		return Summary{}, invalid("canvas_phase", "must be draft or production for canvas-native-v1, and omitted for legacy plans")
+	case workflow != "" && len(scenes) == 0:
+		return Summary{}, invalid("scenes", "include at least one authored scene for the canvas text cards")
+	case phase == CanvasDraft && len(steps) > 0:
+		return Summary{}, invalid("steps", "a canvas draft must not schedule generation steps")
+	case phase == CanvasProduction && len(shots) == 0:
+		return Summary{}, invalid("shots", "a canvas production plan must include at least one shot")
 	}
 
-	sceneOrders, err := validateScenes(scenes)
+	sceneOrders, err := validateScenes(scenes, workflow != "")
 	if err != nil {
 		return Summary{}, err
 	}
@@ -90,14 +110,27 @@ func Validate(data []byte) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	if err := validateSteps(steps, entityIDs, shotInfo); err != nil {
+	if err := validateSteps(steps, entityIDs, shotInfo, phase == CanvasProduction); err != nil {
 		return Summary{}, err
 	}
 	return Summary{
-		EpisodeID: strings.ToLower(id), PlanVersion: version, Ratio: ratio,
+		EpisodeID: strings.ToLower(id), PlanVersion: version, Ratio: ratio, Workflow: workflow, CanvasPhase: phase,
 		SceneCount: len(scenes), EntityCount: len(entities), ShotCount: len(shots),
 		StepCount: len(steps), DurationMS: shotInfo.duration,
 	}, nil
+}
+
+// ValidCanvasWorkflow identifies a legacy plan or a known canvas workflow and
+// phase. The same pair is used by plans and their server receipts.
+func ValidCanvasWorkflow(workflow, phase string) bool {
+	switch workflow {
+	case "":
+		return phase == ""
+	case CanvasNativeWorkflow:
+		return phase == CanvasDraft || phase == CanvasProduction
+	default:
+		return false
+	}
 }
 
 func validID(id string) bool {
@@ -116,14 +149,14 @@ func validUUID(id string) bool {
 	return uuidPattern.MatchString(id) && id != "00000000-0000-0000-0000-000000000000"
 }
 
-func validateScenes(scenes []json.RawMessage) (map[string]uint64, error) {
+func validateScenes(scenes []json.RawMessage, requireScript bool) (map[string]uint64, error) {
 	orders := make(map[string]uint64, len(scenes))
 	var previous uint64
 	for i, raw := range scenes {
 		o := parseObject(raw, indexed("scenes", i))
 		id := required[string](&o, "scene_id")
 		order := required[uint64](&o, "order")
-		_ = required[string](&o, "script")
+		script := required[string](&o, "script")
 		if o.err != nil {
 			return nil, o.err
 		}
@@ -131,6 +164,8 @@ func validateScenes(scenes []json.RawMessage) (map[string]uint64, error) {
 		switch {
 		case !validID(id) || exists:
 			return nil, invalid(o.fieldPath("scene_id"), "must be a unique ID")
+		case requireScript && strings.TrimSpace(script) == "":
+			return nil, invalid(o.fieldPath("script"), "write the scene text to save on the canvas")
 		case i > 0 && order <= previous:
 			return nil, invalid(o.fieldPath("order"), "must increase in scene array order")
 		}

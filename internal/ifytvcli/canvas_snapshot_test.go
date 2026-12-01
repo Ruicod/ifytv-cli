@@ -26,6 +26,11 @@ func snapshotTestPage(revision uint64, canEdit bool, groups, nodes, connections,
 		projectID, revision, canEdit, groups, nodes, connections, cursor)
 }
 
+func snapshotTestEpisodePage(nodes, runs, links, cursor string) string {
+	page := snapshotTestPage(42, true, "[]", nodes, "[]", cursor)
+	return fmt.Sprintf(`%s,"production_runs":%s,"links":%s}`, strings.TrimSuffix(page, "}"), runs, links)
+}
+
 func snapshotTestJSON(t *testing.T, data []byte) map[string]json.RawMessage {
 	t.Helper()
 	var value map[string]json.RawMessage
@@ -106,6 +111,59 @@ func TestCanvasInspectAssemblesReadOnlySnapshot(t *testing.T) {
 		if !bytes.Contains(canvas, []byte(want)) {
 			t.Errorf("snapshot did not preserve %s", want)
 		}
+	}
+}
+
+func TestCanvasInspectRestoresEpisodeRunsAndLinksAcrossPages(t *testing.T) {
+	const legacyRun = "fa4fba6b-4e00-4bab-97f4-847c397b5ff4"
+	const draftRun = "30802b15-9bc9-42ac-8c56-9e76d1a83846"
+	const untrustedURL = "https://untrusted.invalid/production"
+	first := snapshotTestEpisodePage(`[{"id":"shot-a","kind":"video"}]`,
+		fmt.Sprintf(`[{"run_id":%q,"episode_id":%q,"plan_version":1,"status":"succeeded"},{"run_id":%q,"episode_id":%q,"plan_version":2,"status":"running","workflow":"canvas-native-v1","canvas_phase":"production"}]`, legacyRun, cloudEpisodeID, cloudEpisodeRunID, cloudEpisodeID),
+		"[]", "episode-runs")
+	second := snapshotTestEpisodePage("[]",
+		fmt.Sprintf(`[{"run_id":%q,"episode_id":%q,"plan_version":3,"status":"planned","workflow":"canvas-native-v1","canvas_phase":"draft"}]`, draftRun, cloudEpisodeID),
+		fmt.Sprintf(`[{"run_id":%q,"step_id":"shot-video","shot_id":"s01","node_id":"deleted-shot","asset_id":%q,"status":"succeeded"}]`, legacyRun, assetID), "episode-links")
+	third := snapshotTestEpisodePage("[]", "[]",
+		fmt.Sprintf(`[{"run_id":%q,"step_id":"shot-video","shot_id":"s01","node_id":"shot-a","task_id":%q,"status":"running","url":%q}]`, cloudEpisodeRunID, taskID, untrustedURL), "")
+	var requests atomic.Int32
+	c := productionTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != snapshotTestPath {
+			t.Errorf("unexpected snapshot request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		requests.Add(1)
+		switch r.URL.Query().Get("cursor") {
+		case "":
+			jsonReply(w, http.StatusOK, first)
+		case "episode-runs":
+			jsonReply(w, http.StatusOK, second)
+		case "episode-links":
+			jsonReply(w, http.StatusOK, third)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	result, problem := c.execute(context.Background(), snapshotTestOptions())
+	if problem != nil || requests.Load() != 3 {
+		t.Fatalf("episode snapshot: %v, requests=%d", problem, requests.Load())
+	}
+	canvas := snapshotTestRender(t, result)["canvas"]
+	data := snapshotTestJSON(t, canvas)
+	for key, want := range map[string]int{"production_runs": 3, "links": 2} {
+		var records []json.RawMessage
+		if err := json.Unmarshal(data[key], &records); err != nil || len(records) != want {
+			t.Fatalf("%s: got %s, want %d entries", key, data[key], want)
+		}
+	}
+	for _, want := range []string{legacyRun, draftRun, `"workflow":"canvas-native-v1"`, `"canvas_phase":"draft"`, `"canvas_phase":"production"`, `"node_id":"deleted-shot"`, `"node_id":"shot-a"`, taskID, assetID} {
+		if !bytes.Contains(canvas, []byte(want)) {
+			t.Errorf("snapshot did not preserve %s", want)
+		}
+	}
+	if bytes.Contains(canvas, []byte(untrustedURL)) {
+		t.Fatal("snapshot published an untrusted URL from a step link")
 	}
 }
 

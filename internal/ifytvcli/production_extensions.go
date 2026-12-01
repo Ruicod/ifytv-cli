@@ -15,6 +15,8 @@ import (
 
 type planPreflight struct {
 	ProjectID      string           `json:"project_id"`
+	Workflow       string           `json:"workflow,omitempty"`
+	CanvasPhase    string           `json:"canvas_phase,omitempty"`
 	Valid          *bool            `json:"valid"`
 	Errors         []preflightIssue `json:"errors"`
 	CatalogVersion json.RawMessage  `json:"catalog_version,omitempty"`
@@ -24,6 +26,25 @@ type preflightIssue struct {
 	Path    string `json:"path"`
 	Code    string `json:"code"`
 	Message string `json:"message,omitempty"`
+}
+
+func (i preflightIssue) valid() bool {
+	return validProductionText(i.Path, 512) && safeCode(i.Code) != "" &&
+		(i.Message == "" || validProductionText(i.Message, 2048))
+}
+
+func (p planPreflight) allowsBlockedSave() bool {
+	if p.Workflow != productionplan.CanvasNativeWorkflow || p.CanvasPhase != productionplan.CanvasProduction || len(p.Errors) == 0 {
+		return false
+	}
+	for _, issue := range p.Errors {
+		switch issue.Code {
+		case "model_not_available", "voice_not_available", "publish_not_available", "capability_catalog_unavailable":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 type productionRunEdit struct {
@@ -123,6 +144,9 @@ func productionPlanIdentity(raw []byte) (productionplan.Summary, *failure) {
 		return header, fail("invalid_episode_plan", "Use an episode UUID and positive plan_version.")
 	}
 	header.EpisodeID = strings.ToLower(header.EpisodeID)
+	if !productionplan.ValidCanvasWorkflow(header.Workflow, header.CanvasPhase) {
+		return header, fail("invalid_episode_plan", "Use canvas-native-v1 with canvas_phase draft or production, or omit both fields.")
+	}
 	return header, nil
 }
 
@@ -144,32 +168,42 @@ func validateEpisodePlan(ctx context.Context, c *client, o options) (output, *fa
 		result.Status = "ready"
 		return result, nil
 	}
+	problem = c.preflightEpisodePlan(ctx, &result, o.project, summary, raw, false)
+	if problem != nil {
+		return result, problem
+	}
+	result.Status = "ready"
+	return result, nil
+}
+
+func (c *client) preflightEpisodePlan(ctx context.Context, result *output, project string, summary productionplan.Summary, raw json.RawMessage, savingPlan bool) *failure {
 	body, _ := json.Marshal(struct {
 		Plan json.RawMessage `json:"plan"`
 	}{raw})
 	var report planPreflight
-	problem = c.json(ctx, http.MethodPost, productionRunsPath(o.project)+"/validate", body, "", true, &report, http.StatusOK)
+	problem := c.json(ctx, http.MethodPost, productionRunsPath(project)+"/validate", body, "", true, &report, http.StatusOK)
 	if problem != nil {
-		return result, c.workflowFailure(&result, problem)
+		return c.workflowFailure(result, problem)
 	}
 	report.ProjectID = strings.ToLower(report.ProjectID)
-	if report.ProjectID != o.project || report.Valid == nil || report.Errors == nil ||
+	if report.ProjectID != project || report.Valid == nil || report.Errors == nil ||
 		(*report.Valid != (len(report.Errors) == 0)) ||
 		(len(report.CatalogVersion) != 0 && !validCapabilityVersion(report.CatalogVersion)) {
-		return result, invalidProductionRunReply()
+		return invalidProductionRunReply()
+	}
+	if summary.Workflow != "" && (report.Workflow != summary.Workflow || report.CanvasPhase != summary.CanvasPhase) {
+		return canvasWorkflowUnavailable()
 	}
 	for _, issue := range report.Errors {
-		if !validProductionText(issue.Path, 512) || safeCode(issue.Code) == "" ||
-			(issue.Message != "" && !validProductionText(issue.Message, 2048)) {
-			return result, invalidProductionRunReply()
+		if !issue.valid() {
+			return invalidProductionRunReply()
 		}
 	}
 	result.EpisodePreflight = &report
-	if !*report.Valid {
-		return result, fail("invalid_episode_plan", "The site rejected one or more plan fields. See episode_preflight.errors.")
+	if !*report.Valid && !(savingPlan && report.allowsBlockedSave()) {
+		return fail("invalid_episode_plan", "The site rejected one or more plan fields. See episode_preflight.errors.")
 	}
-	result.Status = "ready"
-	return result, nil
+	return nil
 }
 
 func (c *client) workflowFailure(result *output, problem *failure) *failure {
@@ -214,7 +248,10 @@ func (c *client) reviseEpisode(ctx context.Context, o options) (output, *failure
 	if problem := c.json(ctx, http.MethodPatch, path, body, p.requestID, true, &edit, http.StatusOK, http.StatusCreated); problem != nil {
 		return result, c.workflowFailure(&result, problem)
 	}
-	if !edit.Run.validate(productionRunIdentity{projectID: o.project, episodeID: base.EpisodeID}) ||
+	if !edit.Run.validate(productionRunIdentity{
+		projectID: o.project, episodeID: base.EpisodeID, workflow: base.Workflow, canvasPhase: base.CanvasPhase,
+	}) ||
+		(base.CanvasLayout != nil && edit.Run.CanvasLayout.PublishNodeID != base.CanvasLayout.PublishNodeID) ||
 		edit.Run.PlanVersion <= base.PlanVersion || edit.Run.Revision <= o.revision || edit.Run.Status != "planned" ||
 		edit.Run.PlanHash == p.planHash || !validStepPartition(edit.InvalidatedSteps, edit.ReusedSteps) {
 		return result, invalidProductionRunReply()

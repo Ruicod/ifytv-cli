@@ -14,6 +14,18 @@
 | `canvas create` | `project_id`、`workspace_id`、`workspace_kind`、`project_url` |
 | `canvas inspect` | 无 `--out` 时是 `canvas`。带 `--out` 时从回执的 `path` 读完整快照文件，顶层另有 `bytes`。已有文件不会被覆盖。 |
 | `canvas fetch` | `project_id`、`asset_id`、`path`、`bytes`。验证服务端 SHA-256 和 MIME 对应扩展名。 |
+| `canvas list` | `canvas_projects.items[{project_id,workspace_id,title}]`、`next_cursor`。只列这台设备已获项目授权的画布。 |
+| `canvas access` | `canvas_access` 含 `contract`、`revision` 和 `permissions{read,edit,attach,manage,run_media[],operation_types[]}`。 |
+| `canvas edit/edit-status` | `canvas_edit` 含 `operation_id`、新 `revision`、`results[{op_id,affected_ids}]`、`duplicate`。 |
+| `canvas upload` | `canvas_upload{upload_id,kind,media_type,sha256}`，顶层 `status: staged`。 |
+| `canvas rename/trash` | `canvas_project{project_id,title,revision,trashed}`。 |
+| `canvas changes` | `canvas_changes{project_id,revision,changes[{revision,operation_id,author_name,undo_of?,nodes[],connections[],created_at}],next_revision,has_more}`，按修订号升序，最多 200 条。 |
+| `canvas versions` | `canvas_versions.versions[{id,project_id,name,creator_name,revision,node_count,connection_count,created_at}]`，不含快照正文。 |
+| `canvas restore` | 与 `canvas rename/trash` 相同的 `canvas_project` 回执，`revision` 为恢复后的新修订号。 |
+| `canvas comments/comment/comment-resolve` | 列表回 `canvas_comments.comments[]`，写入回 `canvas_comment{id,project_id,author_name,content,node_id?,parent_id?,resolved,created_at}`。 |
+| `account usage` | `account_usage.storage{tier,used_bytes,limit_bytes,daily_used,daily_limit}` 和 `audio{unlimited,daily_limit,used_today}`。 |
+| `canvas quote` | `node_quote{quote_id,kind,currency,max_units,expires_at,input_sha256}`，图片另有 `price`。 |
+| `canvas generate/run-status` | `node_run{run_id,kind,status,task_id?,asset_ids[],error_code?,billing_status?,charged_units?,duplicate}`，顶层 `status` 同步。 |
 | `media generate/fetch` | `task_id`、`status`、`path`、`bytes`，按需有 `phase`、`progress`、`error_code`。`generate` 提交后等待并下载，`fetch` 用项目、原种类与任务 ID 恢复。 |
 | `video create/status/wait/download` | `task_id`、状态/阶段，在已有运行记录可解析时有 `project_id` 与 `node_id`。下载另有 `path`、`bytes`。`wait --run` 可试保存原卡；`wait --task` 本身不定位原卡。 |
 | `canvas import` 或 `media publish` | `project_id`、`node_id`、`project_url`，按操作给 `asset_id`、`duplicate`。 |
@@ -22,6 +34,79 @@
 ## 鉴权与定位
 
 `--run` 适用于本机原视频运行。跨设备已有任务 UUID 时优先 `--task`，两者不能同用。设备授权首次使用时让用户在自己的浏览器核对设备码与账号。通过现有 `IFYTV_BASE_URL` 选择 HTTPS 根地址。若 `source: environment`，`IFYTV_API_KEY` 已覆盖设备登录。仅在原任务使用这个 Key 且动作为其已授权的视频操作或导入时，省略 `--authorization-id`。需要快照、建画布或媒体能力时，在不继承该环境覆盖的子进程中以原账号完成设备批准，保留用户配置和 Key。带 `--authorization-id` 时不能同时向该进程传 Key。快照 `revision` 是无符号 64 位整数，读取和复写时保留全部数字，避免用 JavaScript Number 表示。
+
+### 画布操作与权限
+
+给定 IFYTV 画布链接时，用同站点、同设备授权把它解析为 `PROJECT`。先读整张快照，再按卡片、连线和素材的稳定 ID 定位用户要求的部分。用户要确认画面、声音或现有成片时，按需用已授权的资产 ID 取回文件。没有提供链接且用户要求检查已有项目时，先用 `canvas list` 按标题在已授权画布里找。找不到或有多个候选时向用户取得链接。用户明确要求新建或从零生成时才新建。
+
+```sh
+ifytv canvas list --query "$TITLE" --authorization-id "$AUTH" --json
+ifytv canvas access --project "$PROJECT" --authorization-id "$AUTH" --json
+ifytv canvas inspect --project "$PROJECT" --authorization-id "$AUTH" --json
+ifytv canvas fetch --project "$PROJECT" --asset "$ASSET" --out "$OUT" --authorization-id "$AUTH" --json
+```
+
+`canvas.can_edit: false` 时完成可读的部分，并报告编辑所缺的项目权限。`true` 时还要看 `canvas access`。权限有两层，互不替代。
+
+| 层 | 怎么授予 | 缺失时的表现 |
+| --- | --- | --- |
+| 项目授权 | 用户打开回执里的 `authorization_url`（`/cli?project=…`）允许这张画布 | `cli_grant_required`，`canvas list` 里也看不到该画布 |
+| 设备范围 | 登录批准页分别勾选编辑画布、挂载素材、移入回收站、图片与配音生成（以页面文案为准），批准后不能追加 | `permissions.edit`、`attach` 或 `manage` 为 `false`、`run_media` 缺对应类型，写入返回 `forbidden` 或 `media_authorization_required` |
+
+`operation_types` 列出当前可提交的操作类型，`run_media` 列出可在单卡生成的媒体类型。设备范围不足时，说明缺的勾选项。用户同意后先 `ifytv auth logout`，再 `auth login` 并在批准页勾选，之后用新的 `authorization_id`。模型运行另核对模型范围、执行能力和报价。不要把账户能查看的其他项目或公开目录当成本次动作的授权。
+
+快照里卡片和分组带 `position{x,y}`、`size{width,height}`，卡片另有网页已选的 `settings`。协作冲突时重读版本并对比用户最新修改。上传、生成和恢复始终使用原项目。
+
+### 卡片操作与单卡生成
+
+`canvas edit` 的 `--spec` 文件只含 `operations` 数组，CLI 自动加上契约名和 `--revision`。每条有批内唯一的 `op_id` 和 `type`，只写该类型允许的字段，不写 `null`。
+
+| `type` | 字段 |
+| --- | --- |
+| `group.create`、`group.update` | `group_id`、`parent_group_id`、`title`、`position`、`size`。更新时 `group_id` 必填。 |
+| `node.create` | `kind`（`text`、`image`、`audio`、`video`）必填。可选 `node_id`、`group_id`、`title`、`text`、`prompt`、`position`、`size`、`settings`。 |
+| `node.update` | `node_id` 必填，其余同上，不能改 `kind`。`group_id:""` 表示移出分组。 |
+| `node.remove`、`group.remove` | `node_id` 或 `group_id`。仍有连线的卡和仍有成员的分组会被拒绝。 |
+| `connection.create` | `source_node_id`、`target_node_id`，可选 `connection_id`、`source_port`、`target_port`。 |
+| `connection.remove` | `connection_id`。 |
+| `asset.attach` | `node_id` 加 `upload_id` 或本项目 `asset_id` 二选一。素材类型须与卡片类型一致，挂上后是候选，卡片没有选中项时自动成为当前素材。 |
+| `asset.select` | `node_id`、`asset_id`，从该卡已有候选里选片。 |
+| `operation.undo` | `operation_id` 为之前那次编辑的请求 UUID。必须单独成批。 |
+
+`text` 只用于文本卡，`prompt` 用于非分组卡。省略 `node_id` 时由站点生成，要在同一批里连线或挂素材就自己给一个稳定 ID（字母、数字、`_`、`-`、`.`、`:`，最长 128）。坐标范围 ±1000000，尺寸 1 至 10000。默认尺寸为文本 340×240、图片 472×266、音频 340×120、分组 760×480。`settings` 只接受下列键。这些键记录卡片面板上的选项，供用户在网页继续操作，不替代单卡生成的 `--model` 和输入。
+
+| 卡片 | `settings` 键 |
+| --- | --- |
+| 文本 | `model`、`textCount`、`reasoningEffort`、`fontSize` |
+| 图片 | `model`、`size`、`quality`、`count`、`background`、`generationType`、`imageStyle`、`imagePreset` |
+| 音频 | `model`、`audioVoice`、`audioCardMode`（`tts`、`design`、`clone`、`music`）、`audioFormat`、`audioSpeed`、`audioEmotion`、`audioVolume`、`audioPitch`、`audioPolyphone`、`audioInstructions`、`lyrics`、`voiceText` |
+| 视频 | `model`、`size`、`vquality`、`seconds`、`videoCardMode`、`cliVideoMode`、`generateAudio`、`watermark`、`faceCheck` |
+
+```json
+{"operations":[
+  {"op_id":"g","type":"group.create","group_id":"g-refs","title":"角色参考","position":{"x":0,"y":0}},
+  {"op_id":"card","type":"node.create","node_id":"img-postman","kind":"image","group_id":"g-refs","title":"邮差正面","prompt":"深蓝雨衣、黄色围巾的邮差，正面半身","position":{"x":40,"y":80}},
+  {"op_id":"file","type":"asset.attach","node_id":"img-postman","upload_id":"UPLOAD_ID"},
+  {"op_id":"link","type":"connection.create","source_node_id":"img-postman","target_node_id":"video-014"}
+]}
+```
+
+单卡生成的 `--model` 取 `capabilities` 目录里的实际 ID，配音卡传音色 ID。`--spec` 是该卡类型的输入对象，素材一律用本项目正式素材 UUID。
+
+| 卡片 | `INPUT` 字段 |
+| --- | --- |
+| 图片 | `prompt`、`ratio`，可选 `image_size`（如 `1K`、`2K`、`4K`）和 `reference_asset_ids[]`。一次一张。 |
+| 音频（配音） | `text`，可选 `emotion`。 |
+| 音频（音乐） | `mode:"music"`、`text` 为要演唱的歌词（最多 4000 字），可选 `style` 描述曲风和配器、`emotion`。仅当该音色详情 `features.music` 为 `true`。产出是按歌词演唱的 MP3，不是纯配乐。 |
+| 音频（音色生成） | `mode:"design"`、`text` 为要朗读的文本、`voice_design` 描述想要的音色（最多 4000 字）。仅当 `features.voice_design` 为 `true`。 |
+| 音频（克隆） | `mode:"clone"`、`text` 为要朗读的文本、`reference_asset_id` 为本项目的 MP3 或 WAV 素材 UUID（约 7.5 MB 以内）。仅当 `features.voice_clone` 为 `true`。 |
+| 视频 | `mode`、`prompt`、`duration`（秒）、`ratio`，可选 `resolution`、`face_check`、`generate_audio`、`dialogue_mode`、`require_lip_sync`，以及 `image_asset_ids[]`、`video_asset_ids[]`、`audio_asset_ids[]`，合计最多 20 个。 |
+
+```json
+{"prompt":"邮差翻过信封，看到明天的邮戳，近景","ratio":"9:16","image_size":"2K","reference_asset_ids":["db554bb8-cc31-4279-8fad-5c0f1e816e99"]}
+```
+
+`canvas generate` 的 `--currency` 和 `--budget-units` 取报价的 `currency` 和用户批准的整数上限，上限不低于 `max_units`。报价与提交必须用同一 `--revision`、`--model` 和同一份输入，画布在两者之间被改动时重读快照并重新报价。`node_run.status` 为 `queued`、`submitting`、`running`、`saving` 或 `uncertain` 时续查原运行。`succeeded` 后 `asset_ids` 是落在原卡的素材。`failed` 时命令返回 `canvas_node_run_failed`，原因在顶层 `error_code`。
 
 ### 公开 rc.5 的单镜入口
 
@@ -34,18 +119,18 @@ ifytv video create --spec "$SPEC" --run "$RUN" --json
 
 ## 云端整集运行
 
-在用户要求云画布整集交付并且第 2 阶段已经得到项目时使用。先查现有运行，判断同集是否已开始。大项目用回执中的 `next_cursor` 继续查询。只有明确返回 `episode_orchestration_unavailable`，且当前集没有已提交或待核对的云端请求时，才用主流程第 4–6 阶段处理。鉴权失败、权限不足、回执异常和待核对请求均按恢复规则处理。
+在已得到项目且用户要求整集制作时使用。主流程的画布操作见 [画布原生整集执行](production.md#画布原生整集执行)。先查已有运行和卡片，判断同集是否已开始。大项目用回执中的 `next_cursor` 继续查询。鉴权失败、权限不足、回执异常、接口缺失和待核对请求均保留原画布处理。
 
 ```sh
 ifytv episode status --project "$PROJECT" --episode-id "$EPISODE_ID" --authorization-id "$AUTH" --json
 ifytv episode status --project "$PROJECT" --episode-id "$EPISODE_ID" --cursor "$CURSOR" --authorization-id "$AUTH" --json
 ifytv episode plan --project "$PROJECT" --revision "$REVISION" --spec "$PLAN" --request-id "$PLAN_REQUEST" --authorization-id "$AUTH" --json
-ifytv episode quote --project "$PROJECT" --run-id "$RUN_ID" --plan-hash "$PLAN_HASH" --authorization-id "$AUTH" --json
-ifytv episode resume --project "$PROJECT" --run-id "$RUN_ID" --revision "$REVISION" --plan-hash "$PLAN_HASH" --request-id "$RESUME_REQUEST" --quote-id "$QUOTE_ID" --currency "$CURRENCY" --budget-units "$BUDGET_UNITS" --authorization-id "$AUTH" --json
-ifytv episode status --project "$PROJECT" --run-id "$RUN_ID" --authorization-id "$AUTH" --json
-ifytv episode status --project "$PROJECT" --run-id "$RUN_ID" --cursor "$CURSOR" --authorization-id "$AUTH" --json
+ifytv episode quote --project "$PROJECT" --run-id "$RUN_ID" --plan-hash "$PLAN_HASH" --canvas-native --authorization-id "$AUTH" --json
+ifytv episode resume --project "$PROJECT" --run-id "$RUN_ID" --revision "$REVISION" --plan-hash "$PLAN_HASH" --request-id "$RESUME_REQUEST" --quote-id "$QUOTE_ID" --currency "$CURRENCY" --budget-units "$BUDGET_UNITS" --canvas-native --authorization-id "$AUTH" --json
+ifytv episode status --project "$PROJECT" --run-id "$RUN_ID" --canvas-native --authorization-id "$AUTH" --json
+ifytv episode status --project "$PROJECT" --run-id "$RUN_ID" --cursor "$CURSOR" --canvas-native --authorization-id "$AUTH" --json
 ifytv episode events --project "$PROJECT" --run-id "$RUN_ID" --after-seq "$EVENT_SEQ" --authorization-id "$AUTH" --json
-ifytv episode status --project "$PROJECT" --request-id "$REQUEST_ID" --operation "$OPERATION" --authorization-id "$AUTH" --json
+ifytv episode status --project "$PROJECT" --request-id "$REQUEST_ID" --operation "$OPERATION" --canvas-native --authorization-id "$AUTH" --json
 ```
 
 1. **查原集。** `EPISODE_ID` 是作品持续使用的 UUID。有云端运行时读取原 `RUN_ID`。本地记录丢失时可省略 `--episode-id` 列该项目的运行，再按实际剧集核对。列表回 `episode_runs.items[]`。只有空白计划或已确认的新版本才规划下一次写入。商定新的场次/镜头范围之后固定 UUID 与计划版本，不重建整个原画布。
@@ -58,11 +143,11 @@ ifytv episode status --project "$PROJECT" --request-id "$REQUEST_ID" --operation
 
 | 结构 | 字段 |
 | --- | --- |
-| 整集 | `episode_id` UUID、`plan_version` 正整数、`ratio` 为 `9:16` 或 `16:9`、`scenes[]`、`entities[]`、`shots[]`、`steps[]`。缺项集合用空数组。 |
+| 整集 | `episode_id` UUID、`plan_version` 正整数、`ratio` 为 `9:16` 或 `16:9`、`workflow:"canvas-native-v1"`、`canvas_phase:"draft"` 或 `"production"`、`scenes[]`、`entities[]`、`shots[]`、`steps[]`。缺项集合用空数组。 |
 | 场次与实体 | `scenes[]` 每项 `scene_id`、`order`、`script`。`entities[]` 每项 `entity_id`、`kind`（`character/location/prop`）、`version`、`description`、`baseline_asset_ids[]` 和可选 `voice_id`。 |
 | 镜头与对白 | `shots[]` 每项 `shot_id`、`scene_id`、`order`、`duration_ms`、`description`、可选 `target_node_id`、`reference_bindings[]` 和 `lines[]`。对白含 `line_id`、`character_id`、`text`、`start_ms`、`end_ms`，可选 `voice_id` 和 `audio_asset_id`。 |
 | 素材绑定 | `entity_id`、`version`、`kind`（`image/speech/video`）、从 1 开始的 `slot`。已有素材用 `asset_id`，生成态素材用 `from_step_id` 与 `output_slot`。 |
-| 制作步骤 | `step_id`、`kind`（`image/speech/video/render/publish`）、`depends_on[]`、`config`、`output_slots[]`。如适用，绑定 `entity_id`、`shot_id` 或 `line_id`。步骤 ID 与输出槽位稳定。各模型字段采用站点版本对应的配置 schema。依赖按制作顺序无环。 |
+| 制作步骤 | `step_id`、`kind`（`image/speech/audio/video/render/publish`）、`depends_on[]`、`config`、`output_slots[]`。如适用，绑定 `entity_id`、`shot_id` 或 `line_id`。原生音乐或音效使用 `audio`，并明确 `config.role`。步骤 ID 与输出槽位稳定。各模型字段采用站点版本对应的配置 schema。依赖按制作顺序无环。 |
 
 ## 素材与镜头规格
 
@@ -88,4 +173,4 @@ ifytv episode status --project "$PROJECT" --request-id "$REQUEST_ID" --operation
 {"ratio":"9:16","shots":[{"video":"shots/s01.mp4","duration_ms":10000,"dialogue":[{"audio":"assets/dialogue/line01.mp3","start_ms":500,"end_ms":4000,"text":"最后一封信，是寄给我的。"}]},{"video":"shots/s02.mp4","duration_ms":10000},{"video":"shots/s03.mp4","duration_ms":10000}]}
 ```
 
-支持 `9:16`/`16:9`，至多 128 镜、1024 条对白、20 分钟。旧 `shots` 规格沿用独立对白音轨和烧录字幕。需要原声、音乐、音效或裁剪时用 [可修订时间线](production.md#本地可修订时间线) 的 `clips` 与 `audio_tracks`。对白不能移到镜头之外。按实测长度核对区间与字幕呈现。
+云端渲染的每个片段可带 `transition_ms`（100 至 2000 毫秒的淡入淡出，不改变总时长）。支持 `9:16`/`16:9`，至多 128 镜、1024 条对白、20 分钟。旧 `shots` 规格沿用独立对白音轨和烧录字幕。需要原声、音乐、音效或裁剪时用 [可修订时间线](production.md#本地可修订时间线) 的 `clips` 与 `audio_tracks`。对白不能移到镜头之外。按实测长度核对区间与字幕呈现。

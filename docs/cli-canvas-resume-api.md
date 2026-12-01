@@ -52,3 +52,26 @@
 续做上传图像、音频和参考视频使用项目私有的 `POST /api/v1/cli/projects/{project_id}/media/uploads`。仅接收该项目本次授权可使用的暂存引用。该路由的 `file` 表单和响应沿用媒体生产协议，服务端解析私有暂存对象并按模型要求转交。待提交运行恢复时，CLI 可对已验证的同站暂存回执发起授权的单字节 Range GET 来检查是否存在，返回 200 或 206，有权限但已过期时返回 404 或 410。已受理请求的幂等回执独立于暂存文件的生命周期。对于尚未受理的续做，若原暂存对象已过期，先确认没有已受理回执、生成占用或建单，再以 `410 canvas_reference_expired` 明确拒绝。客户端可读最新项目并用新尝试名重新准备同一缺失镜头。
 
 普通单镜生成继续走既有 `/runs`。站点和 CLI 联调时至少覆盖人工做了一半的项目、跨页引用、原任务查询、原卡续做、两台设备并发、原响应丢失复放、只有查看权限、素材跨项目拒绝与授权撤回。
+
+## Agent 画布操作契约
+
+本节是 `canvas-agent-v1` 接口。Video `dev` 已实现下表路由，开发版 CLI 通过 `canvas list`、`canvas access`、`canvas edit`、`canvas edit-status`、`canvas upload`、`canvas quote`、`canvas generate` 和 `canvas run-status` 调用。Video 负责项目授权、图编辑、正式素材和任务执行。CLI 与 Skill 使用这些操作编排作品。服务端对同一版本只做向后兼容的增量扩展。新增的卡片类型、节点能力和模型通过目录发现。场次拆法、提示词、编排顺序等制作规则由 Skill 演进。已有快照、单镜和整集客户端继续使用各自的接口。
+
+| 方法与路径 | 契约 |
+| --- | --- |
+| `GET /api/v1/cli/projects` | 按 `workspace_id?`、`q?` 和 `cursor?` 查账号与设备有权查看的画布。返回 `items[{project_id,workspace_id,title}]`、`next_cursor?`。已有链接时可直接定位。 |
+| `GET /api/v1/cli/projects/{project_id}/access` | 返回 `project_id`、`contract: "canvas-agent-v1"`、`revision:uint64`、`permissions`。`permissions` 分别包含 `read:bool`、`edit:bool`、`attach:bool`、`run_media:array<text\|image\|audio\|video>` 和 `operation_types:array<string>`。仅返回该设备在目标项目的有效权限。未实现的操作从列表省略。可用 `denied[{action,code}]` 给出已知原因。生成能力还需按模型详情和报价校验。 |
+| `GET /api/v1/cli/projects/{project_id}/snapshot` | 沿用现有分页和协作修订号。按需增量投影卡片与分组的 `position:{x:number,y:number}`、`size:{width:number,height:number}`、节点模型设定、素材版本、选片和运行状态。按项目授权过滤。 |
+| `POST /api/v1/cli/projects/{project_id}/operations` | 原子提交一批分组、卡片或连线操作。请求含 `contract`、`expected_revision:uint64`、`operations:array<object>`，通过 `Idempotency-Key: UUID` 去重。响应含 `project_id`、`operation_id`、`revision`、`results[{op_id,affected_ids}]`、`duplicate:bool`。成功后触发与网页相同的协作更新。 |
+| `GET /api/v1/cli/projects/{project_id}/operations/{operation_id}` | 使用原 `Idempotency-Key` 的 UUID 取受理回执。原请求响应丢失时先查此接口。保存回执时记录原请求摘要，同键同内容返还原回执，同键异内容返回 `409 idempotency_conflict`。未确认是否受理时保留原键和原请求。 |
+| `POST /api/v1/cli/projects/{project_id}/media/uploads` | 沿用项目暂存上传。回执提供 `upload_id`，随后通过 `asset.attach` 挂到目标卡片并持久化，通过快照读正式 `asset_id`。暂存地址按原有效期处理。 |
+| `POST /api/v1/cli/projects/{project_id}/nodes/{node_id}/quote` | 单卡生成预检和报价。提交 `contract`、`expected_revision`、`model_id` 与符合目录输入规格的 `input:object`。输入引用正式资产 ID 或卡片文本。返回 `quote_id`、规范输入摘要、`currency`、`max_units`、`expires_at`。只有可强制执行上限的模型才能用于有预算约束的提交。 |
+| `POST /api/v1/cli/projects/{project_id}/nodes/{node_id}/runs`；`GET .../runs/{run_id}`；`GET .../runs?request_id=UUID` | 固定原卡运行，POST 使用 `Idempotency-Key`，绑定上一步报价、版本、模型和输入。返回 `run_id`、`node_id`、可查询的 `task_id?`、`status`、`progress?`、`error_code?` 和 `asset_ids`。失败或响应丢失时查原运行，成功后在同一卡写入结果和任务记录。统一入口复用现有生成 worker 与结算。单镜和整集接口可继续调原有路径。 |
+
+`operations[]` 中每条提供 `op_id`（批内唯一）、`type` 和目标字段。首版支持分组和卡片的 `create`、`update`、`remove`，以及 `connection.create`、`connection.remove`、`asset.attach`、`asset.select`、`operation.undo`。创建项可以使用符合现有规则的稳定 ID，使同批可连线和挂素材。卡片首版使用 `text`、`image`、`audio`、`video`。更新字段白名单包含标题、正文、提示词、分组、位置、尺寸和受支持的模型设置。`asset.attach` 带 `node_id` 和 `upload_id` 或本项目 `asset_id`，后端校验类型、项目归属和素材权限。`asset.select` 选择同一卡的实际候选素材。`operation.undo` 引用已存在的操作及当前修订号，按当前权限和冲突检查做逆操作。先复用 `canvasproject/operations.go` 的事务、修订、租约与通知，再加设备身份的权限过滤和安全回执投影。结构操作和计费生成分别提交，后续媒体执行沿用同一版本的授权语义。
+
+每次调用校验设备有效性、账号与工作区角色、目标项目能力和当前动作权限。项目链接用于定位。只读项目可查看和下载获准素材。编辑、正式附件和计费生成分别判权。新建默认个人画布，团队需用户指定且服务端确认可写。旧授权保留原权限范围。项目权限撤回后，旧设备也不能继续读写。网页会话授权和 CLI Bearer 各沿用自己的入口。
+
+未受理的版本冲突返回 `409 canvas_revision_changed`。客户端重读快照，核对原目标后再提交。编辑锁、正在执行的生成、已有选片、跨项目素材、非法字段或删除所依赖的卡片都在事务中重新检查。按实际情况返回 `canvas_node_locked`、`canvas_asset_not_found`、`canvas_operation_invalid` 或 `cli_grant_required`。不从通用操作接口写入生成状态、结算字段或资产所有权。批次失败不留部分结果。用户要求删除时才构造删除操作，并由服务端按当前权限与引用关系校验。
+
+Video 本地验收使用同一项目的查看、编辑和生成三种授权，覆盖授权撤回、跨项目素材、同批建卡与连线、浏览器协作回写、版本冲突与同键重放。图片、语音和视频仍分别验证报价、任务恢复和原卡更新。验收通过后，Skill 可在保持 Video 协议不变的情况下更新制作流程。

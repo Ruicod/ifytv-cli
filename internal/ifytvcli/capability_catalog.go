@@ -23,6 +23,7 @@ type capabilityCatalogPage struct {
 	Items          []capabilityCatalogItem `json:"items"`
 	NextCursor     string                  `json:"next_cursor,omitempty"`
 	CatalogVersion json.RawMessage         `json:"catalog_version"`
+	Diagnostics    map[string]string       `json:"diagnostics,omitempty"`
 }
 
 type capabilityCatalogItem struct {
@@ -39,6 +40,7 @@ type capabilityCatalogDetail struct {
 	ID            string          `json:"id"`
 	Kind          string          `json:"kind"`
 	Available     *bool           `json:"available,omitempty"`
+	BillingHint   json.RawMessage `json:"billing_hint,omitempty"`
 	InputSchema   json.RawMessage `json:"input_schema"`
 	OutputSchema  json.RawMessage `json:"output_schema"`
 	Limits        json.RawMessage `json:"limits"`

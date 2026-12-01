@@ -42,15 +42,48 @@ type canvasSnapshotPage struct {
 }
 
 type canvasSnapshotGraph struct {
-	Groups      []canvasSnapshotGroup      `json:"groups"`
-	Nodes       []canvasSnapshotNode       `json:"nodes"`
-	Connections []canvasSnapshotConnection `json:"connections"`
+	Groups         []canvasSnapshotGroup       `json:"groups"`
+	Nodes          []canvasSnapshotNode        `json:"nodes"`
+	Connections    []canvasSnapshotConnection  `json:"connections"`
+	ProductionRuns []canvasSnapshotEpisodeRun  `json:"production_runs,omitempty"`
+	Links          []canvasSnapshotEpisodeLink `json:"links,omitempty"`
+}
+
+type canvasSnapshotEpisodeRun struct {
+	RunID       string `json:"run_id"`
+	EpisodeID   string `json:"episode_id"`
+	PlanVersion uint64 `json:"plan_version"`
+	Status      string `json:"status"`
+	Workflow    string `json:"workflow,omitempty"`
+	CanvasPhase string `json:"canvas_phase,omitempty"`
+}
+
+type canvasSnapshotEpisodeLink struct {
+	RunID   string `json:"run_id"`
+	StepID  string `json:"step_id"`
+	ShotID  string `json:"shot_id,omitempty"`
+	NodeID  string `json:"node_id"`
+	TaskID  string `json:"task_id,omitempty"`
+	AssetID string `json:"asset_id,omitempty"`
+	Status  string `json:"status"`
+}
+
+type canvasSnapshotPosition struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+type canvasSnapshotSize struct {
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
 }
 
 type canvasSnapshotGroup struct {
-	ID       string  `json:"id"`
-	Title    *string `json:"title"`
-	ParentID string  `json:"parent_id,omitempty"`
+	ID       string                  `json:"id"`
+	Title    *string                 `json:"title"`
+	ParentID string                  `json:"parent_id,omitempty"`
+	Position *canvasSnapshotPosition `json:"position,omitempty"`
+	Size     *canvasSnapshotSize     `json:"size,omitempty"`
 }
 
 type canvasSnapshotNode struct {
@@ -59,6 +92,9 @@ type canvasSnapshotNode struct {
 	Title         string                       `json:"title,omitempty"`
 	Text          string                       `json:"text,omitempty"`
 	Prompt        string                       `json:"prompt,omitempty"`
+	Position      *canvasSnapshotPosition      `json:"position,omitempty"`
+	Size          *canvasSnapshotSize          `json:"size,omitempty"`
+	Settings      map[string]any               `json:"settings,omitempty"`
 	GroupID       string                       `json:"group_id,omitempty"`
 	Selection     string                       `json:"selection,omitempty"`
 	Assets        []canvasSnapshotAsset        `json:"assets,omitempty"`
@@ -186,7 +222,7 @@ func (c *client) readCanvasSnapshot(ctx context.Context, project string) (*canva
 			page.Groups == nil || page.Nodes == nil || page.Connections == nil {
 			return nil, invalidCanvasSnapshot()
 		}
-		items += len(page.Groups) + len(page.Nodes) + len(page.Connections)
+		items += len(page.Groups) + len(page.Nodes) + len(page.Connections) + len(page.ProductionRuns) + len(page.Links)
 		for _, node := range page.Nodes {
 			items += len(node.Assets)
 		}
@@ -202,6 +238,8 @@ func (c *client) readCanvasSnapshot(ctx context.Context, project string) (*canva
 			snapshot.Groups = append(snapshot.Groups, page.Groups...)
 			snapshot.Nodes = append(snapshot.Nodes, page.Nodes...)
 			snapshot.Connections = append(snapshot.Connections, page.Connections...)
+			snapshot.ProductionRuns = append(snapshot.ProductionRuns, page.ProductionRuns...)
+			snapshot.Links = append(snapshot.Links, page.Links...)
 		}
 
 		cursor := page.NextCursor
@@ -299,6 +337,57 @@ func (graph canvasSnapshotGraph) valid() bool {
 			return false
 		}
 		connections[connection.ID] = true
+	}
+	return graph.validEpisodeLinks()
+}
+
+func (graph canvasSnapshotGraph) validEpisodeLinks() bool {
+	type episodeVersion struct {
+		id      string
+		version uint64
+	}
+	runs := make(map[string]bool, len(graph.ProductionRuns))
+	versions := make(map[episodeVersion]bool, len(graph.ProductionRuns))
+	for i := range graph.ProductionRuns {
+		run := &graph.ProductionRuns[i]
+		run.RunID, run.EpisodeID = strings.ToLower(run.RunID), strings.ToLower(run.EpisodeID)
+		version := episodeVersion{run.EpisodeID, run.PlanVersion}
+		if !validUUID(run.RunID) || !validUUID(run.EpisodeID) || run.PlanVersion == 0 || runs[run.RunID] || versions[version] {
+			return false
+		}
+		switch run.Status {
+		case "planned", "running", "blocked", "succeeded", "failed", "canceled":
+		default:
+			return false
+		}
+		switch run.Workflow {
+		case "":
+			if run.CanvasPhase != "" {
+				return false
+			}
+		case "canvas-native-v1":
+			if run.CanvasPhase != "draft" && run.CanvasPhase != "production" {
+				return false
+			}
+		default:
+			return false
+		}
+		runs[run.RunID], versions[version] = true, true
+	}
+
+	type runStep struct{ runID, stepID string }
+	steps := make(map[runStep]bool, len(graph.Links))
+	for i := range graph.Links {
+		link := &graph.Links[i]
+		link.RunID, link.TaskID, link.AssetID = strings.ToLower(link.RunID), strings.ToLower(link.TaskID), strings.ToLower(link.AssetID)
+		step := runStep{link.RunID, link.StepID}
+		// Historical runs may still link to cards removed by an editor.
+		if !runs[link.RunID] || steps[step] || !nodePattern.MatchString(link.StepID) || !nodePattern.MatchString(link.NodeID) ||
+			(link.ShotID != "" && !nodePattern.MatchString(link.ShotID)) || (link.TaskID != "" && !validUUID(link.TaskID)) ||
+			(link.AssetID != "" && !validUUID(link.AssetID)) || !validProductionStepStatus(link.Status) {
+			return false
+		}
+		steps[step] = true
 	}
 	return true
 }

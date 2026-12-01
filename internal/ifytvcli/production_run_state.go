@@ -93,15 +93,15 @@ func (c *client) mutateProductionRun(ctx context.Context, o options, postPath st
 				return nil, fail("episode_request_uncertain", "The site cannot confirm whether this request was accepted. Check the original request, or explicitly replay its unchanged inputs with --replay if the original authorization still applies.")
 			}
 		}
-	} else {
-		if o.production.replay {
-			return nil, fail("episode_request_not_saved", "No original request is saved on this device. Look up the original request ID with episode status.")
+	} else if o.production.replay {
+		return nil, fail("episode_request_not_saved", "No original request is saved on this device. Look up the original request ID with episode status.")
+	}
+	if validateNew != nil && (record == nil || want.workflow != "") {
+		if problem := validateNew(); problem != nil {
+			return nil, problem
 		}
-		if validateNew != nil {
-			if problem := validateNew(); problem != nil {
-				return nil, problem
-			}
-		}
+	}
+	if record == nil {
 		record = &productionRequestRecord{Version: 1, RequestHash: requestHash}
 		if problem := file.writeJSON(record, writeError); problem != nil {
 			return nil, problem
@@ -115,8 +115,8 @@ func (c *client) mutateProductionRun(ctx context.Context, o options, postPath st
 	if problem := c.json(ctx, http.MethodPost, postPath, payload, id, true, &run, statuses...); problem != nil {
 		return nil, problem
 	}
-	if !run.validate(want) {
-		return nil, invalidProductionRunReply()
+	if problem := productionRunReplyFailure(&run, want); problem != nil {
+		return nil, problem
 	}
 	return &run, record.saveRun(file, &run, writeError)
 }

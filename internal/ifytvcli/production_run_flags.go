@@ -8,19 +8,20 @@ import (
 )
 
 type productionRunOptions struct {
-	runID      string
-	episodeID  string
-	requestID  string
-	operation  string
-	cursor     string
-	planHash   string
-	quoteID    string
-	currency   string
-	budget     *int64
-	steps      []string
-	replay     bool
-	afterSeq   uint64
-	eventLimit int
+	runID        string
+	episodeID    string
+	requestID    string
+	operation    string
+	cursor       string
+	planHash     string
+	quoteID      string
+	currency     string
+	budget       *int64
+	steps        []string
+	replay       bool
+	afterSeq     uint64
+	eventLimit   int
+	canvasNative bool
 }
 
 func isProductionRunCommand(command string) bool {
@@ -56,6 +57,7 @@ func addProductionRunFlags(f *flag.FlagSet, o *options) {
 	}
 	if o.command != "episode plan" {
 		f.StringVar(&p.runID, "run-id", "", "")
+		f.BoolVar(&p.canvasNative, "canvas-native", false, "")
 	}
 	if o.command != "episode quote" {
 		f.StringVar(&p.requestID, "request-id", "", "")
@@ -120,6 +122,9 @@ func validateProductionRunOptions(o *options) *failure {
 	case "episode status":
 		if p.cursor != "" && !validProductionCursor(p.cursor) {
 			return fail("usage", "Use the cursor exactly as returned by the site.")
+		}
+		if p.canvasNative && p.runID == "" && p.requestID == "" {
+			return fail("usage", "Canvas-native status requires a run ID or original request ID.")
 		}
 		switch {
 		case p.runID != "":

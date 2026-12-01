@@ -1,11 +1,13 @@
 package ifytvcli
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -38,6 +40,28 @@ func TestCapabilityCatalogSearchKeepsSearchParametersAndApproval(t *testing.T) {
 	}
 }
 
+func TestCapabilityCatalogKeepsDiagnosticsWhenNoModelsAreAvailable(t *testing.T) {
+	c := productionTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		jsonReply(w, 200, `{"items":[],"catalog_version":"v1","diagnostics":{"image":"image_authorization_required"}}`)
+	})
+	result, problem := c.execute(context.Background(), options{command: "capabilities search", authorizationID: productionTestConsent, catalog: capabilityCatalogOptions{kind: "model", produces: "image"}})
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	for _, mode := range []struct {
+		json bool
+		want string
+	}{
+		{true, `"diagnostics":{"image":"image_authorization_required"}`},
+		{false, "Image catalog diagnostic: image_authorization_required"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if err := render(&stdout, &stderr, result, mode.json); err != nil || !strings.Contains(stdout.String(), mode.want) {
+			t.Fatalf("json=%v, want %q, got %q (%v)", mode.json, mode.want, stdout.String(), err)
+		}
+	}
+}
+
 func TestCapabilityCatalogDetailKeepsOpaqueIDAndSchemas(t *testing.T) {
 	const id = "provider/video+中国"
 	c := productionTestClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -56,6 +80,20 @@ func TestCapabilityCatalogDetailKeepsOpaqueIDAndSchemas(t *testing.T) {
 	if detail.ID != id || detail.Kind != "model" || string(detail.SchemaVersion) != "2" ||
 		string(detail.InputSchema) != `{"type":"object"}` || string(detail.OutputSchema) != "true" {
 		t.Fatalf("unexpected detail: %+v", detail)
+	}
+}
+
+func TestCapabilityCatalogDetailKeepsBillingHint(t *testing.T) {
+	c := productionTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		jsonReply(w, 200, `{"id":"account-image","kind":"model","available":true,"input_schema":{},"output_schema":{},"limits":{},"features":{},"schema_version":1,"billing_hint":{"estimate_kind":"unknown","image_reason":"image_budget_unverifiable"}}`)
+	})
+	result, problem := c.execute(context.Background(), options{command: "capabilities get", authorizationID: productionTestConsent, catalog: capabilityCatalogOptions{kind: "model", id: "account-image"}})
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := render(&stdout, &stderr, result, true); err != nil || !strings.Contains(stdout.String(), `"image_reason":"image_budget_unverifiable"`) {
+		t.Fatalf("expected the image budget reason, got %q (%v)", stdout.String(), err)
 	}
 }
 

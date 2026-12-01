@@ -19,7 +19,7 @@ func (c *client) runCommand(ctx context.Context, o options, original output) (ou
 		defer cancel()
 	}
 	switch o.command {
-	case "models":
+	case "models", "canvas models":
 		return c.execute(ctx, o)
 	case "auth logout":
 		return c.logout(ctx)

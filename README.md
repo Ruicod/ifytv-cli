@@ -101,7 +101,7 @@ ifytv video create --workspace personal --spec ./shot.json --run shot-07 --autho
 ifytv video wait --run shot-07 --authorization-id '<本次ID>' --json
 ```
 
-只建个人空画布用 `ifytv canvas create --workspace personal --run storyboard --authorization-id '<本次ID>' --json`，这一步不提交视频任务。新版 CLI 的这两条创建命令都默认选个人云端画布。示例显式写出 `--workspace personal`，旧客户端遇到它会提示错误。升级或补授权后沿用原运行名续办。[开发版 Agent 操作说明](skills/ifytv/SKILL.md#2-定位画布并恢复) · [镜头规格示例](skills/ifytv/examples/h3.json)
+只建个人空画布用 `ifytv canvas create --workspace personal --run storyboard --authorization-id '<本次ID>' --json`，这一步不提交视频任务。新版 CLI 的这两条创建命令都默认选个人云端画布。示例显式写出 `--workspace personal`，旧客户端遇到它会提示错误。升级或补授权后沿用原运行名续办。[开发版 Agent 操作说明](skills/ifytv/SKILL.md#进入画布) · [镜头规格示例](skills/ifytv/examples/h3.json)
 
 要建在指定团队，先用 `ifytv canvas workspaces --json` 查看可写团队。创建时传入 `--workspace <团队UUID>`，并把列表返回的 `authorization_id` 传给 `--authorization-id`。只说「放到团队」或遇到同名团队时，Agent 会请你指明要用哪个团队。
 
@@ -109,7 +109,7 @@ ifytv video wait --run shot-07 --authorization-id '<本次ID>' --json
 
 > 继续这张画布的第六集。沿用剧本、角色素材和已经选好的片段，只补未完成的镜头。
 
-把这句话和云画布链接交给 Agent。它先读取画布上的剧本、分组、素材关系和任务状态，再继续原任务或补缺。已选片段直接复用，空的视频卡从原卡继续。只有要用某份图片、配音或视频时，才下载对应文件。
+把这句话和云画布链接交给 Agent。它先读取画布上的剧本、分组、素材关系、整集版本和任务状态。已选片段直接复用，未完成的步骤沿用原卡。只有需要把成片或素材交付到本地时才取回文件。
 
 接手续做需要站点提供设备授权的画布读取、素材读取和原卡续做。Agent 用最新画布版本建单，项目有别人的更新时会重新读取。可以单独说「先看一下这张画布还缺哪些镜头」，只读梳理完成后给出缺口。[Skill 续做说明](skills/ifytv/references/recovery.md#恢复顺序) · [站点接口约定](docs/cli-canvas-resume-api.md)
 
@@ -117,13 +117,11 @@ ifytv video wait --run shot-07 --authorization-id '<本次ID>' --json
 
 > 用「未来来信的邮差」做一集 30 秒竖屏漫剧，有对白和字幕。做好后把 MP4 和画布链接发给我。
 
-把这句话发给安装了 IFYTV Skill 的 Codex 或 Claude Code。Agent 会写剧本和分镜，固定角色外观与音色，补齐分镜图和配音，逐镜生成视频，再合成一份带对白和字幕的 MP4。也可以只指定一步，例如「把这个剧本拆成分镜」或「给这句台词配音」。
+把这句话发给安装了 IFYTV Skill 的 Codex 或 Claude Code。在支持画布原生整集的站点，剧本、分集、分镜和台词留在文本卡，角色参考和分镜图留在图片卡，配音、音乐和音效留在音频卡，镜头和成片留在视频卡。Agent 优先复用你提供的素材，只用画布模型补齐缺项。也可以只指定一步，例如「把这个剧本拆成分镜」或「给这句台词配音」。
 
-整集使用一张画布。给了链接就用原画布，没有链接默认建到「我的画布 → 云端画布」。用户明确指定团队时，才在指定团队新建。每个镜头在原卡显示进度和播放。站点支持整集回写时，Agent 也会给出成片卡链接。
+整集使用一张画布。给了链接就用原画布，没有链接默认建到「我的画布 → 云端画布」。用户明确指定团队时，才在指定团队新建。阶段分组、卡片连线、模型任务和选片随画布保存。剪辑、字幕及发布采用云端流程，成片在原发布卡播放。
 
-逐镜合成模式需要配套开发版 CLI、站点的生图与配音授权，以及本机的 FFmpeg 和 ffprobe。`ifytv episode check --json` 可以检查导出环境。Agent 会复用已提供的素材和已完成的镜头。当前公开一行安装的 rc.5 支持前述单镜头功能。[整集操作说明](skills/ifytv/SKILL.md) · [站点接口约定](docs/cli-production-api.md)
-
-开发版 CLI 也提供云端整集入口，配套服务负责保存计划、报价、任务和成片。本地预检与合成可直接使用。云端实际可用性以站点授权后的接口回执及端到端验收为准。[云端整集编排接口](docs/cli-orchestration-api.md)
+原生整集需要配套开发版 CLI、Skill 和站点的原生工作流回执。模型、权限或报价缺失时会保留原画布、草稿和已完成步骤。公开一行安装版支持前述单镜用法。明确要本地文件时可按本地时间线使用 FFmpeg。 [整集操作说明](skills/ifytv/SKILL.md) · [画布原生接口](docs/cli-orchestration-api.md#画布原生整集工作流)
 
 ## 直接使用命令行
 
@@ -131,7 +129,8 @@ CLI 默认连接 IFYTV 官网。连接测试或自建站点时，将 `IFYTV_BASE
 
 | 用途 | 命令 |
 | --- | --- |
-| 查看当前站点的模型与参数 | `ifytv models --json` |
+| 查看视频 API 的模型与参数 | `ifytv models --json` |
+| 查看画布网页发布的文本、图片、视频和音频模型（开发版） | `ifytv canvas models --json` |
 | 获取设备授权链接 | `ifytv auth login --json` |
 | 等待授权 / 查看本机授权 | `ifytv auth wait --json` / `ifytv auth status --json` |
 | 撤销设备授权 | `ifytv auth logout` |
@@ -139,6 +138,13 @@ CLI 默认连接 IFYTV 官网。连接测试或自建站点时，将 `IFYTV_BASE
 | 查看进度 | `ifytv video status --run shot-07 --json` |
 | 等到原卡可播放 | `ifytv video wait --run shot-07 --json` |
 | 下载成片 | `ifytv video download --run shot-07 --out ./shot-07.mp4` |
+| 查这台设备在一张画布上能编辑、挂素材和生成什么（开发版） | `ifytv canvas access --project <项目UUID> --authorization-id <本次ID> --json` |
+| 批量建卡、改卡、连线、挂素材和选片（开发版） | `ifytv canvas edit --project <项目UUID> --revision <版本> --spec ./ops.json --request-id <UUID> --authorization-id <本次ID> --json` |
+| 改画布标题 / 移入回收站（开发版） | `ifytv canvas rename …` / `ifytv canvas trash …` |
+| 只看协作者在上次读取之后改了什么（开发版） | `ifytv canvas changes --project <项目UUID> --after-revision <版本> --authorization-id <本次ID> --json` |
+| 列出并恢复画布历史版本 / 读批注（开发版） | `ifytv canvas versions …` / `ifytv canvas restore …` / `ifytv canvas comments …` |
+| 查个人空间和当日免费配音用量（开发版） | `ifytv account usage --authorization-id <本次ID> --json` |
+| 在一张已有卡上报价并生成（开发版） | `ifytv canvas quote …`，用户同意后 `ifytv canvas generate …` |
 | 把已有任务导入画布 | `ifytv canvas import --project <项目UUID> --task <任务UUID> --json` |
 
 只要本地 MP4 时，先运行 `ifytv video create --help`。帮助里列出 `--no-canvas`，就用 `ifytv video create --no-canvas --spec ./shot.json --run local-07 --json`，即使版本号显示 rc.5 也一样。仅当已确认使用旧版 `v0.2.0-rc.5` 且帮助正常显示、没有该参数时，才用 `ifytv video create --spec ./shot.json --run local-07 --json`。出片后按同一运行名下载。
@@ -157,9 +163,9 @@ CLI 默认连接 IFYTV 官网。连接测试或自建站点时，将 `IFYTV_BASE
 ifytv episode validate --spec "$PLAN" --json
 ifytv episode validate --spec "$PLAN" --project "$PROJECT" --authorization-id "$AUTH" --json
 ifytv episode plan --project "$PROJECT" --revision "$REVISION" --spec "$PLAN" --request-id "$PLAN_REQUEST" --authorization-id "$AUTH" --json
-ifytv episode status --project "$PROJECT" --run-id "$RUN_ID" --authorization-id "$AUTH" --json
-ifytv episode quote --project "$PROJECT" --run-id "$RUN_ID" --plan-hash "$PLAN_HASH" --authorization-id "$AUTH" --json
-ifytv episode resume --project "$PROJECT" --run-id "$RUN_ID" --revision "$REVISION" --plan-hash "$PLAN_HASH" --request-id "$RESUME_REQUEST" --quote-id "$QUOTE_ID" --currency "$CURRENCY" --budget-units "$BUDGET_UNITS" --authorization-id "$AUTH" --json
+ifytv episode status --project "$PROJECT" --run-id "$RUN_ID" --canvas-native --authorization-id "$AUTH" --json
+ifytv episode quote --project "$PROJECT" --run-id "$RUN_ID" --plan-hash "$PLAN_HASH" --canvas-native --authorization-id "$AUTH" --json
+ifytv episode resume --project "$PROJECT" --run-id "$RUN_ID" --revision "$REVISION" --plan-hash "$PLAN_HASH" --request-id "$RESUME_REQUEST" --quote-id "$QUOTE_ID" --currency "$CURRENCY" --budget-units "$BUDGET_UNITS" --canvas-native --authorization-id "$AUTH" --json
 ```
 
 报价只估价，无预扣。按站点返回的币种和额度单位填预算。有步骤费用未知时，报价会省略总额度上界。需要限制步骤时，在 `quote` 或 `resume` 中为每个步骤传一次 `--step-id`。按运行查询详情可传上一页的 `--cursor`。也可按 `--episode-id` 列出同一集的运行。支持事件接口的站点用 `episode events --after-seq` 增量追踪阶段。
@@ -168,13 +174,13 @@ ifytv episode resume --project "$PROJECT" --run-id "$RUN_ID" --revision "$REVISI
 
 ### 模型预检、跨集资产与返修（开发版）
 
-先用 `capabilities search` 找当前账号可用的模型或音色，再用 `capabilities get` 查实际参数。用三镜示例编写计划。离线预检查字段、对白、素材槽和步骤依赖，带项目的预检还检查站点实际权限与模型参数。[三镜整集示例](skills/ifytv/examples/episode-plan.json) · [预检命令](skills/ifytv/references/production.md#从可用模型收敛到可执行计划)
+用 `capabilities search` 找当前设备授权可执行的模型或音色，再用 `capabilities get` 查实际参数。找不到指定模型时，用 `canvas models --json` 核对它是否已在网页画布发布。整集提交以设备目录、项目预检和报价为准。用三镜示例编写计划。离线预检查字段、对白、素材槽和步骤依赖，带项目的预检还检查站点实际权限与模型参数。[三镜整集示例](skills/ifytv/examples/episode-plan.json) · [预检命令](skills/ifytv/references/production.md#从可用模型收敛到可执行计划)
 
 同一画布内的不同集可以复用角色、场景和道具。`library list` 查询项目母版，`library save` 登记采用的版本，`library attach` 挂载指定版本。已出片的镜头用 `episode review` 取得逐句结果，再用 `episode revise` 更新指定镜头。云端命令依赖对应站点接口。[资产与返修命令](skills/ifytv/references/production.md)
 
 本地 `episode export` 支持裁剪片段、保留原声、叠加音乐或音效和烧录对白字幕，最多 128 镜、20 分钟。`episode audit` 验证成片完整解码和实际长度，可选用本地模型做逐句转录。角色、音色和口型按独立观察核对，缺少证据的检查项标为未验证。[时间线规格与验收](skills/ifytv/references/production.md#本地可修订时间线)
 
-需要原生 MCP 工具的 Agent 可将 `ifytv mcp` 配置为 stdio 服务。它提供能力目录、画布快照、整集状态、报价和本地计划 JSON 预检。云工具沿用 CLI 的站点与设备授权 ID，建单与修改继续使用 CLI 工作流。[MCP 工具范围](docs/cli-orchestration-api.md#p2-宿主入口)
+需要原生 MCP 工具的 Agent 可将 `ifytv mcp` 配置为 stdio 服务。它提供能力目录、画布列表与权限、画布快照、整集状态、报价和本地计划 JSON 预检。云工具沿用 CLI 的站点与设备授权 ID，建单与修改继续使用 CLI 工作流。[MCP 工具范围](docs/cli-orchestration-api.md#p2-宿主入口)
 
 ## 从源码开发
 

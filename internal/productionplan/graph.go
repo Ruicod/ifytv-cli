@@ -1,6 +1,9 @@
 package productionplan
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"slices"
+)
 
 type stepBinding struct {
 	path     string
@@ -71,10 +74,11 @@ type step struct {
 	deps     []int
 }
 
-func validateSteps(rows []json.RawMessage, entities map[string]entity, shots shotIndex) error {
+func validateSteps(rows []json.RawMessage, entities map[string]entity, shots shotIndex, nativeProduction bool) error {
 	indexes := make(map[string]int, len(rows))
 	steps := make([]step, len(rows))
 	dependencies := make([][]string, len(rows))
+	renderIndex, publishIndex := -1, -1
 	for i, raw := range rows {
 		o := parseObject(raw, indexed("steps", i))
 		id := required[string](&o, "step_id")
@@ -94,8 +98,8 @@ func validateSteps(rows []json.RawMessage, entities map[string]entity, shots sho
 		switch {
 		case !nodeIDPattern.MatchString(id) || hasID:
 			return invalid(o.fieldPath("step_id"), "must be a unique step ID")
-		case !validStepKind(kind):
-			return invalid(o.fieldPath("kind"), "must be image, speech, video, render or publish")
+		case !validStepKind(kind) && !(nativeProduction && kind == "audio"):
+			return invalid(o.fieldPath("kind"), "must be image, speech, video, render or publish; native plans also support audio")
 		case entityID != "" && !hasEntity:
 			return invalid(o.fieldPath("entity_id"), "must reference a declared entity")
 		case shotID != "" && !shots.ids[shotID]:
@@ -104,6 +108,29 @@ func validateSteps(rows []json.RawMessage, entities map[string]entity, shots sho
 			return invalid(o.fieldPath("line_id"), "must reference a declared line in the selected shot")
 		case lineID != "" && entityID != "" && entityID != timedLine.characterID:
 			return invalid(o.fieldPath("entity_id"), "must match the selected line's character")
+		}
+		if nativeProduction {
+			switch kind {
+			case "render":
+				if renderIndex != -1 {
+					return invalid(o.fieldPath("kind"), "use one final cloud render step")
+				}
+				renderIndex = i
+			case "publish":
+				if publishIndex != -1 {
+					return invalid(o.fieldPath("kind"), "use one final canvas publish step")
+				}
+				publishIndex = i
+			case "audio":
+				config := parseObject(o.fields["config"], o.fieldPath("config"))
+				role := required[string](&config, "role")
+				if config.err != nil {
+					return config.err
+				}
+				if role != "music" && role != "sfx" {
+					return invalid(config.fieldPath("role"), "must be music or sfx; use a speech step for dialogue")
+				}
+			}
 		}
 		names := make(map[string]bool, len(outputs))
 		for j, raw := range outputs {
@@ -148,6 +175,9 @@ func validateSteps(rows []json.RawMessage, entities map[string]entity, shots sho
 	}
 	if err := checkAcyclic(steps); err != nil {
 		return err
+	}
+	if nativeProduction && (renderIndex == -1 || publishIndex == -1 || !slices.Contains(steps[publishIndex].deps, renderIndex)) {
+		return invalid("steps", "include one cloud render and a final canvas publish step that depends on it")
 	}
 	return checkBindingOutputs(steps, indexes, shots.bindings)
 }

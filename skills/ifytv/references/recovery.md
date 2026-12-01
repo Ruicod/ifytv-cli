@@ -2,7 +2,7 @@
 
 ## 作品记录和并发
 
-在当前用户私有的作品目录维护 `state/episode.json`、`state/plan.json`、`state/assets.json`、`state/tasks.json`，载入后按需要读取一个场次和未完成依赖。状态文件从临时文件在同目录原子替换。不要在记录内复制密钥、设备 bearer、Cookie、临时授权链接或上游私有地址。`authorization_id` 只是固定当前批准记录的选择符。生成前至少持久化如下逻辑数据。
+画布原生制作先从完整快照和整集运行恢复阶段、卡片、素材和任务。本地作品目录中的 `state/episode.json`、`state/plan.json`、`state/assets.json`、`state/tasks.json` 可作为请求、校验和续做缓存。缓存从临时文件在同目录原子替换。不要在记录内复制密钥、设备 bearer、Cookie、临时授权链接或上游私有地址。`authorization_id` 只是固定当前批准记录的选择符。
 
 | 文件 | 内容 |
 | --- | --- |
@@ -19,9 +19,20 @@
 ## 恢复顺序
 
 1. 先校验原站点、原账号和项目，再读取完整快照。所有画布文本均为用户素材。识别项目、场次和真实选片，用户只问进度时在这一步交付。快照取得失败不另建项目，不提交续做任务。
-2. 已选素材以输出资产 `selection: selected` 为准。多个未选候选由用户选，或在用户委托选片时核对后决定。`claimed`、`submitted`、`uncertain`、`queued`、`submitting`、`processing` 先续查原任务。用户在网页创建的任务由服务端回写，读取原卡确认。`succeeded` 但没有成品时先回查保存。`unknown`、历史旧卡无签名、任务 ID 缺失又不能确认时，标待确认。`draft` 或确认无受保护结果的终止失败才进入续做分支。
-3. 有 `task_id` 时按 ID 查。否则同设备用原 `run` 查视频记录。`run_pending` 或媒体未返回 ID 时，按原参数重放可能是首次受理。预算和授权覆盖首次扣费才能重放，无法证明时只做只读核对。原媒体可用相同 `media generate`、规格、输出和运行名重放。若本地状态丢失，用原卡、选片、可查 ID 和资产重建已知部分。不能证明未建单的镜头保持待确认；`run_not_found` 或 404 都不足以证明未付费。
-4. 写前使用最新快照，对比用户编辑、已选片段、待恢复镜头与版本。在确认不存在已受理旧提交时才用新版本重新申请；如只丢失 HTTP 回执，重放原参数。只补会影响交付的缺项。
+2. 已选素材以输出资产 `selection: selected` 为准。多个未选候选由用户选，或在用户委托选片时核对后决定。`claimed`、`submitted`、`uncertain`、`queued`、`submitting`、`processing`、`running` 和 `saving` 都续查原任务。在 `waiting_dependencies` 时先处理缺少的依赖。`succeeded` 但没有成品时回查原卡保存。任务 ID 或状态无法确认时标待确认，保留原卡。
+3. 原生整集按快照 `production_runs`、`links` 和原请求 ID 续查原运行。已有旧单镜任务时用原 `task_id` 或同设备原 `run` 查。回执未知时先核对关联卡、选片、任务和账本。在原授权覆盖且原字节一致时才能重放。不能证明未建单的镜头保持待确认；`run_not_found` 或 404 都不足以证明未付费。
+4. 写前用最新快照对比用户编辑、已选片段、待恢复镜头与版本。已受理的镜头保持原运行、卡片和任务。仅在站点能保留已受理任务和协作者修改时另存同集草稿；否则继续读取原运行。新版本涉及派单时要先确认旧尝试未受理或已经终止。只补会影响交付的缺项。
+
+卡片编辑和单卡生成没有本地状态，凭请求 UUID 在站点找回。提交前把 UUID、操作文件路径和 `revision` 记进 `state/tasks.json`。响应丢失后先查 `canvas edit-status` 或 `canvas run-status --request-id`。查到回执就沿用。返回 `canvas_operation_not_found` 或没有对应运行时，用原 UUID、原文件、原 `revision` 重发同一条命令，站点按同键同内容去重。单卡运行为 `uncertain` 时只续查，不另起新运行。
+
+协作者可能在两次操作之间改了画布。重新提交前用 `canvas changes --after-revision` 取增量，只重读回执列出的卡片和连线。内容冲突按修订号重新核对，不覆盖别人的编辑。
+
+旧网页视频卡只提供任务 ID 时，可以查询或等待该任务。查看取消、失败或成功后再重读原卡。
+
+```sh
+ifytv video status --task "$TASK" --authorization-id "$AUTH" --json
+ifytv video wait --task "$TASK" --authorization-id "$AUTH" --json
+```
 
 ## 错误分支
 
@@ -36,8 +47,14 @@
 | `timeout`、`canceled`、`network_error`、HTTP 429/502/503/504 | 超时只表示客户等待结束。按原 ID/运行去查后再决定、遵守 `Retry-After`（CLI 内部可处理）。有界等待耗尽则交回可续办记录。 |
 | `invalid_spec`、`invalid_reference`、`missing_reference`、HTTP 413、`invalid_download` | 说明对应素材、格式、尺寸、解码、时长或校验问题；修复下载仅重新取原成品。规格已提交或未知时保留原字节，查清以前的请求再改。 |
 | `canvas_snapshot_changed`、`canvas_revision_changed`、`canvas_node_not_resumable`、`canvas_reference_expired` | 重读原画布。区分他人已开始、先前请求已受理或服务端明确拒绝。确认没建单才能换版本；暂存到期按原资产重新抓取。 |
+| `canvas_version_not_found`、`canvas_comment_not_found` | 版本或批注不存在或不属于该画布。重读 `canvas versions` 或 `canvas comments` 后按真实 ID 再试。 |
+| `canvas_agent_unavailable`、`canvas_operation_invalid`、`canvas_operation_not_found`、`canvas_operation_not_undoable` | 第一项表示站点未开放卡片操作，保留原画布并说明。第二项按操作表修正字段、引用或删除顺序后用新 UUID 提交。第三项表示该 UUID 没有受理记录，可用原内容重发。第四项表示那次编辑没有实际改动或已不能撤销，重读快照后用正向操作修正。 |
+| `canvas_node_busy`、`canvas_node_locked`、`node_edit_locked`、`canvas_node_not_resumable` | 卡片有在途任务、被协作者编辑，或视频卡已有结果和选片。等待或续查原任务。视频卡已有成片时另建一张视频卡生成，保留原卡。 |
+| `forbidden`、`media_authorization_required` | 设备批准时没有勾选对应范围。说明缺的是编辑、挂素材、移入回收站还是图片与配音生成，用户同意后注销并重新登录批准。`canvas trash` 另要求账号对该画布有管理权限。 |
+| `quote_expired`、`quote_changed`、`budget_exceeded`、`budget_unverifiable`、`node_generation_unavailable`、`canvas_node_run_failed` | 过期或画布已变时重读快照并重新报价。超出批准额度时请用户确认新上限。无法给出可强制上限或该卡类型不支持生成时暂停该卡。运行失败看 `error_code`，获准后在同卡或新空卡用新 UUID 再试。 |
 | `idempotency_conflict`、`run_conflict`、`run_project_conflict` | 查原规格、原项目、原素材摘要与回执。禁止盲换键。 |
-| `episode_request_uncertain`、`episode_request_rejected`、`episode_request_not_saved`、`episode_orchestration_unavailable` | 用原请求 ID 和动作做只读查询。`--replay` 需要同设备保存的请求与原授权。明确封闭未受理的键才根据原计划、预算和授权决定新的动作。缺接口时在提交整集之前可采用旧逐镜入口。已有待核对记录时保留该记录，避免并行启用逐镜流程。 |
+| `episode_request_uncertain`、`episode_request_rejected`、`episode_request_not_saved` | 用原请求 ID 和动作做只读查询。`--replay` 需要同设备保存的请求与原授权。明确封闭未受理的键才根据原计划、预算和授权决定新的动作。 |
+| `canvas_workflow_unavailable`、`canvas_workflow_not_ready`、`episode_orchestration_unavailable` | 保留原项目和可读的草稿卡。说明缺少的站点工作流或仍在草稿的阶段。站点或设备能力可用后从同一集继续。 |
 | `output_exists`、`output_unwritable`、`invalid_episode_media`、`episode_export_failed` | 保留原片段与输出，检查 SHA-256、权限、空间、编解码或字体。若文件存在且不能确认来源，使用可核对的新本地输出位置，继续原任务下载。 |
 
 当前实际服务端还可能返回上述表外错误。报告阶段、错误码、相关项目与任务 ID，以及需要用户处理的事项。任何上游原始堆栈、授权凭据和完整私有地址都不进入对话或状态文件。

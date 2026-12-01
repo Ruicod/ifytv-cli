@@ -71,7 +71,7 @@ func parseObject(raw json.RawMessage, path string) object {
 
 func knownPlanField(key string) bool {
 	switch key {
-	case "episode_id", "plan_version", "ratio", "scenes", "entities", "shots", "steps",
+	case "episode_id", "plan_version", "ratio", "workflow", "canvas_phase", "scenes", "entities", "shots", "steps",
 		"scene_id", "order", "script", "entity_id", "kind", "version", "baseline_asset_ids",
 		"voice_id", "description", "shot_id", "duration_ms", "target_node_id", "reference_bindings",
 		"lines", "generation_spec", "line_id", "character_id", "text", "start_ms", "end_ms",

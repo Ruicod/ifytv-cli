@@ -61,6 +61,19 @@ type output struct {
 	AssetID            string                       `json:"asset_id,omitempty"`
 	ProjectURL         string                       `json:"project_url,omitempty"`
 	Canvas             *canvasSnapshot              `json:"canvas,omitempty"`
+	CanvasModelCatalog *canvasModelCatalog          `json:"canvas_model_catalog,omitempty"`
+	CanvasProjects     *canvasAgentProjectPage      `json:"canvas_projects,omitempty"`
+	CanvasAccess       *canvasAgentAccess           `json:"canvas_access,omitempty"`
+	CanvasEdit         *canvasAgentReceipt          `json:"canvas_edit,omitempty"`
+	CanvasUpload       *canvasAgentUpload           `json:"canvas_upload,omitempty"`
+	CanvasProject      *canvasAgentProjectChange    `json:"canvas_project,omitempty"`
+	AccountUsage       *canvasAgentUsage            `json:"account_usage,omitempty"`
+	CanvasVersions     *canvasAgentVersionPage      `json:"canvas_versions,omitempty"`
+	CanvasChanges      *canvasAgentChangePage       `json:"canvas_changes,omitempty"`
+	CanvasComments     *canvasAgentCommentPage      `json:"canvas_comments,omitempty"`
+	CanvasComment      *canvasAgentComment          `json:"canvas_comment,omitempty"`
+	NodeQuote          *canvasNodeQuote             `json:"node_quote,omitempty"`
+	NodeRun            *canvasNodeRun               `json:"node_run,omitempty"`
 	Duplicate          *bool                        `json:"duplicate,omitempty"`
 	AuthorizationURL   string                       `json:"authorization_url,omitempty"`
 	AuthorizationID    string                       `json:"authorization_id,omitempty"`
@@ -154,6 +167,15 @@ func render(stdout, stderr io.Writer, result output, jsonMode bool, secrets ...s
 			lines = append(lines, m.ID+"  "+m.DisplayName)
 		}
 	}
+	if catalog := result.CanvasModelCatalog; catalog != nil {
+		lines = append(lines, "Published canvas models. Use ifytv capabilities search with a device approval to check execution access.")
+		for _, channel := range catalog.Channels {
+			lines = append(lines, fmt.Sprintf("%s (%d models)", channel.Capability, len(channel.Models)))
+			for _, model := range channel.Models {
+				lines = append(lines, "  "+strings.TrimSpace(model.Model+"  "+model.DisplayName))
+			}
+		}
+	}
 	if caps := result.MediaCapabilities; caps != nil {
 		for _, model := range caps.ImageModels {
 			lines = append(lines, "Image model "+model)
@@ -205,6 +227,9 @@ func render(stdout, stderr io.Writer, result output, jsonMode bool, secrets ...s
 	if result.CapabilityCatalog != nil {
 		for _, capability := range result.CapabilityCatalog.Items {
 			lines = append(lines, capability.Kind+" "+capability.ID+"  "+capability.Title)
+		}
+		if reason := safeCode(result.CapabilityCatalog.Diagnostics["image"]); reason != "" {
+			lines = append(lines, "Image catalog diagnostic: "+reason)
 		}
 	}
 	if result.Capability != nil {
