@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -28,15 +27,26 @@ func (c *client) canvasToolCommand(ctx context.Context, o options) (output, *fai
 	case "export":
 		return c.exportCanvasArchive(ctx, o, result)
 	case "import":
-		return c.importCanvasArchive(ctx, o, result)
+		return c.runCloudCanvasTool(ctx, o, result)
 	}
+	if o.tool.attach != "" {
+		return c.runCloudCanvasTool(ctx, o, result)
+	}
+	result, _, _, problem := c.processCanvasTool(ctx, o, result)
+	if problem == nil {
+		result.Status = "succeeded"
+	}
+	return result, problem
+}
+
+func (c *client) processCanvasTool(ctx context.Context, o options, result output) (output, *canvasSnapshot, *canvasSnapshotNode, *failure) {
 	snapshot, problem := c.readCanvasSnapshot(ctx, o.project)
 	if problem != nil {
 		c.addProjectConsent(&result, problem)
-		return result, problem
+		return result, nil, nil, problem
 	}
 	if o.revision != 0 && snapshot.Revision != o.revision {
-		return result, fail("canvas_revision_changed", fmt.Sprintf("The canvas is at revision %d, not %d. Inspect it again before editing.", snapshot.Revision, o.revision))
+		return result, nil, nil, fail("canvas_revision_changed", fmt.Sprintf("The canvas is at revision %d, not %d. Inspect it again before editing.", snapshot.Revision, o.revision))
 	}
 	var source *canvasSnapshotNode
 	if o.node != "" {
@@ -46,12 +56,12 @@ func (c *client) canvasToolCommand(ctx context.Context, o options) (output, *fai
 			}
 		}
 		if source == nil {
-			return result, fail("node_not_found", "The canvas has no card "+o.node+". Inspect the canvas for card IDs.")
+			return result, nil, nil, fail("node_not_found", "The canvas has no card "+o.node+". Inspect the canvas for card IDs.")
 		}
 	}
 	work, err := os.MkdirTemp("", "ifytv-tool-*")
 	if err != nil {
-		return result, fail("output_unwritable", "Cannot create a temporary directory.")
+		return result, nil, nil, fail("output_unwritable", "Cannot create a temporary directory.")
 	}
 	defer os.RemoveAll(work)
 
@@ -60,12 +70,12 @@ func (c *client) canvasToolCommand(ctx context.Context, o options) (output, *fai
 	if input == "" && o.tool.name != "compose" && o.tool.name != "concat" {
 		asset := pickToolAsset(snapshot, source, o.asset)
 		if asset == nil {
-			return result, fail("asset_not_found", "The source card has no image, video or audio asset to process.")
+			return result, nil, nil, fail("asset_not_found", "The source card has no image, video or audio asset to process.")
 		}
 		var fetched output
 		fetched, problem = c.fetchSnapshotAsset(ctx, o, asset, filepath.Join(work, "source"))
 		if problem != nil {
-			return result, problem
+			return result, nil, nil, problem
 		}
 		input, tr.SourceAssetID = fetched.Path, asset.ID
 	}
@@ -75,15 +85,8 @@ func (c *client) canvasToolCommand(ctx context.Context, o options) (output, *fai
 		ran.SourceNodeID = source.ID
 	}
 	ran.Revision = snapshot.Revision
-	result.CanvasTool = ran
-	if problem != nil {
-		return result, problem
-	}
-	result.Status, result.Path = "succeeded", o.out
-	if o.tool.attach == "" {
-		return result, nil
-	}
-	return c.attachToolOutputs(ctx, o, result, snapshot, source, work)
+	result.CanvasTool, result.Path = ran, o.out
+	return result, snapshot, source, problem
 }
 
 // pickToolAsset prefers --asset, then the card's selected output, then its first output.
@@ -166,47 +169,37 @@ func containsString(list []string, value string) bool {
 	return false
 }
 
-func (c *client) attachToolOutputs(ctx context.Context, o options, result output, snapshot *canvasSnapshot, source *canvasSnapshotNode, work string) (output, *failure) {
-	tr := result.CanvasTool
+func (c *client) prepareCanvasTool(ctx context.Context, o options, result output) (output, *canvasToolState, *failure) {
+	result, snapshot, source, problem := c.processCanvasTool(ctx, o, result)
+	if problem != nil {
+		return result, nil, problem
+	}
+	state := &canvasToolState{ProjectID: o.project, Result: result.CanvasTool}
 	var outputs []canvasToolOutput
-	for _, out := range tr.Outputs {
+	for _, out := range result.CanvasTool.Outputs {
 		if out.Kind == "image" || out.Kind == "video" || out.Kind == "audio" {
 			outputs = append(outputs, out)
 		}
 	}
 	if len(outputs) == 0 {
-		return result, fail("nothing_to_attach", "This tool produced no image, video or audio to attach.")
+		return result, nil, fail("nothing_to_attach", "This tool produced no image, video or audio to attach.")
 	}
-	key := o.production.requestID
-	if key == "" {
-		var err error
-		if key, err = newKey(); err != nil {
-			return result, fail("state_unavailable", "Cannot generate a request ID.")
-		}
-	}
-	revision := snapshot.Revision
 	if o.tool.attach == "replace" {
 		if len(outputs) != 1 || outputs[0].Kind != source.Kind {
-			return result, fail("usage", "--attach replace needs exactly one "+source.Kind+" output for card "+source.ID+". Use --attach new.")
+			return result, nil, fail("usage", "--attach replace needs exactly one "+source.Kind+" output for card "+source.ID+". Use --attach new.")
 		}
-		uploadID, problem := c.uploadToolOutput(ctx, o, outputs[0].Path)
+		out := outputs[0]
+		hash, problem := canvasToolFileHash(out.Path)
 		if problem != nil {
-			return result, problem
+			return result, nil, problem
 		}
-		ops := []map[string]any{{"op_id": "attach", "type": "asset.attach", "node_id": source.ID, "upload_id": uploadID}}
-		receipt, problem := c.runToolEdit(ctx, o, work, tr, revision, ops, key)
-		if problem != nil {
-			return result, problem
-		}
-		card := canvasToolCard{NodeID: source.ID, Path: outputs[0].Path, UploadID: uploadID, AssetID: attachedAssetID(receipt, "attach")}
-		tr.Cards = append(tr.Cards, card)
-		if card.AssetID != "" && len(source.Assets) > 0 {
-			ops = []map[string]any{{"op_id": "select", "type": "asset.select", "node_id": source.ID, "asset_id": card.AssetID}}
-			if _, problem = c.runToolEdit(ctx, o, work, tr, receipt.Revision, ops, derivedKey(key, 1)); problem != nil {
-				return result, problem
-			}
-		}
-		return result, nil
+		state.Batches = []canvasToolBatch{{
+			Operations: []map[string]any{{"op_id": "attach", "type": "asset.attach", "node_id": source.ID}},
+			Uploads:    map[string]canvasToolUpload{"attach": {Path: absPath(out.Path), SHA256: hash}},
+			Cards:      []canvasToolPendingCard{{OpID: "attach", Card: canvasToolCard{NodeID: source.ID, Path: out.Path}}},
+		}}
+		state.SelectNode = source.ID
+		return result, state, nil
 	}
 
 	baseX, baseY := toolCardOrigin(snapshot, source)
@@ -217,17 +210,13 @@ func (c *client) attachToolOutputs(ctx context.Context, o options, result output
 			title = source.Title + " · " + o.tool.name
 		}
 	}
-	type pending struct {
-		ops  []map[string]any
-		card canvasToolCard
-	}
-	var items []pending
 	y := baseY
-	suffix := toolNodeSuffix(key)
+	suffix := toolNodeSuffix(o.production.requestID)
+	batch := canvasToolBatch{Uploads: make(map[string]canvasToolUpload)}
 	for i, out := range outputs {
-		uploadID, problem := c.uploadToolOutput(ctx, o, out.Path)
+		hash, problem := canvasToolFileHash(out.Path)
 		if problem != nil {
-			return result, problem
+			return result, nil, problem
 		}
 		w, h := toolCardSize(out)
 		x, py := baseX, y
@@ -247,63 +236,22 @@ func (c *client) attachToolOutputs(ctx context.Context, o options, result output
 		if source != nil && source.GroupID != "" {
 			create["group_id"] = source.GroupID
 		}
-		ops := []map[string]any{create, {"op_id": fmt.Sprintf("a%d", i+1), "type": "asset.attach", "node_id": nodeID, "upload_id": uploadID}}
+		attachment := fmt.Sprintf("a%d", i+1)
+		ops := []map[string]any{create, {"op_id": attachment, "type": "asset.attach", "node_id": nodeID}}
 		if source != nil {
 			ops = append(ops, map[string]any{"op_id": fmt.Sprintf("l%d", i+1), "type": "connection.create", "source_node_id": source.ID, "target_node_id": nodeID})
 		}
-		items = append(items, pending{ops, canvasToolCard{NodeID: nodeID, Path: out.Path, UploadID: uploadID, Created: true}})
-	}
-	for start, batch := 0, 0; start < len(items); batch++ {
-		var ops []map[string]any
-		end := start
-		for end < len(items) && len(ops)+len(items[end].ops) <= maxCanvasAgentOperations {
-			ops = append(ops, items[end].ops...)
-			end++
+		if len(batch.Operations)+len(ops) > maxCanvasAgentOperations {
+			state.Batches = append(state.Batches, batch)
+			batch = canvasToolBatch{Uploads: make(map[string]canvasToolUpload)}
 		}
-		receipt, problem := c.runToolEdit(ctx, o, work, tr, revision, ops, derivedKey(key, batch))
-		if problem != nil {
-			return result, problem
-		}
-		revision = receipt.Revision
-		for i := start; i < end; i++ {
-			card := items[i].card
-			card.AssetID = attachedAssetID(receipt, fmt.Sprintf("a%d", i+1))
-			tr.Cards = append(tr.Cards, card)
-		}
-		start = end
+		batch.Operations = append(batch.Operations, ops...)
+		batch.Uploads[attachment] = canvasToolUpload{Path: absPath(out.Path), SHA256: hash}
+		batch.Cards = append(batch.Cards, canvasToolPendingCard{OpID: attachment,
+			Card: canvasToolCard{NodeID: nodeID, Path: out.Path, Created: true}})
 	}
-	if len(tr.Cards) > 0 {
-		c.addCanvasLocation(&result, o.project, tr.Cards[0].NodeID)
-	}
-	return result, nil
-}
-
-func (c *client) uploadToolOutput(ctx context.Context, o options, path string) (string, *failure) {
-	uo := options{command: "canvas upload", project: o.project, file: path, authorizationID: o.authorizationID}
-	uploaded, problem := c.uploadCanvasAsset(ctx, uo, output{ProjectID: o.project})
-	if problem != nil {
-		return "", problem
-	}
-	return uploaded.CanvasUpload.UploadID, nil
-}
-
-// runToolEdit submits one canvas edit batch through the canvas edit code path.
-func (c *client) runToolEdit(ctx context.Context, o options, work string, tr *canvasToolResult, revision uint64, ops []map[string]any, key string) (*canvasAgentReceipt, *failure) {
-	spec := filepath.Join(work, "edit-"+key+".json")
-	data, _ := json.Marshal(map[string]any{"operations": ops})
-	if err := os.WriteFile(spec, data, 0o600); err != nil {
-		return nil, fail("output_unwritable", "Cannot write the edit batch.")
-	}
-	eo := options{command: "canvas edit", project: o.project, revision: revision, spec: spec, authorizationID: o.authorizationID}
-	eo.production.requestID = key
-	edited, problem := c.editCanvas(ctx, eo, output{ProjectID: o.project}, "/api/v1/cli/projects/"+o.project+"/operations")
-	tr.Edits = append(tr.Edits, canvasToolEdit{RequestID: key, Ops: len(ops)})
-	if problem != nil {
-		return nil, problem
-	}
-	tr.Edits[len(tr.Edits)-1].Revision = edited.CanvasEdit.Revision
-	tr.Revision = edited.CanvasEdit.Revision
-	return edited.CanvasEdit, nil
+	state.Batches = append(state.Batches, batch)
+	return result, state, nil
 }
 
 func attachedAssetID(receipt *canvasAgentReceipt, opID string) string {

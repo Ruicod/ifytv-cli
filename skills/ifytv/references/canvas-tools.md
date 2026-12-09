@@ -36,7 +36,7 @@
 1. 本地处理的产物用 `ifytv canvas upload` 上传，再用一条 `asset.attach`（在 `canvas edit` 里）挂到同类型卡上，从快照读正式 `asset_id`，参考图、蒙版、参考视频都填这个 ID。
 2. 网页工具的结果都落在**新卡**上，并从原卡连线。Agent 照做：`node.create` 新卡，加 `connection.create`（原卡到新卡），再在新卡上生成。
 3. 先 `canvas quote`，把 `node_quote.max_units` 和 `currency` 告诉用户并取得同意，再用同一份 `INPUT`、`--model`、`--revision` 执行 `canvas generate`。多次生成的工具（角度或场景分镜多张、全景两段、续写后拼接）**每次都单独报价**，可以先汇总告诉用户再逐次提交。
-4. 网页的工具一律 `count:"1"`。单卡生成也一次一张，用户要多张候选时分次报价和提交。
+4. 单卡生成一次一张，可传整数 `"count":1`。用户要多张候选时分次报价和提交。
 
 网页给编辑请求加的「参考图编号」前缀（`lib/image-reference-prompt.ts:buildImageReferencePromptText`）和视频请求的编号说明由网页客户端拼接，Agent 只写模板正文。
 

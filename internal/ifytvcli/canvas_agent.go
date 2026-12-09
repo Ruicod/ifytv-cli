@@ -718,11 +718,7 @@ func (c *client) editCanvas(ctx context.Context, o options, result output, path 
 		for _, row := range rows {
 			expected[row.OpID] = true
 		}
-		body, _ := json.Marshal(struct {
-			Contract         string          `json:"contract"`
-			ExpectedRevision uint64          `json:"expected_revision"`
-			Operations       json.RawMessage `json:"operations"`
-		}{canvasAgentContract, o.revision, operations})
+		body := encodeCanvasEdit(o.revision, operations)
 		if problem := c.json(ctx, http.MethodPost, path, body, key, true, &receipt, http.StatusOK, http.StatusCreated); problem != nil {
 			return result, c.canvasAgentFailure(&result, problem)
 		}
@@ -730,28 +726,48 @@ func (c *client) editCanvas(ctx context.Context, o options, result output, path 
 			return result, invalidCanvasAgentReply()
 		}
 	}
-	if !strings.EqualFold(receipt.ProjectID, o.project) || !strings.EqualFold(receipt.OperationID, key) ||
-		receipt.Revision == 0 || receipt.Results == nil || (receipt.RequestSHA256 != "" && !validHash(receipt.RequestSHA256)) {
-		return result, invalidCanvasAgentReply()
+	if problem := validateCanvasEditReceipt(&receipt, o.project, key, expected); problem != nil {
+		return result, problem
 	}
-	seen := make(map[string]bool, len(receipt.Results))
-	for _, row := range receipt.Results {
-		if !nodePattern.MatchString(row.OpID) || seen[row.OpID] || row.AffectedIDs == nil || (expected != nil && !expected[row.OpID]) {
-			return result, invalidCanvasAgentReply()
-		}
-		seen[row.OpID] = true
-		for _, id := range row.AffectedIDs {
-			if !validProductionID(id) {
-				return result, invalidCanvasAgentReply()
-			}
-		}
-	}
-	receipt.ProjectID, receipt.OperationID = o.project, key
 	result.CanvasEdit, result.Status = &receipt, "succeeded"
 	return result, nil
 }
 
+func encodeCanvasEdit(revision uint64, operations json.RawMessage) []byte {
+	body, _ := json.Marshal(struct {
+		Contract         string          `json:"contract"`
+		ExpectedRevision uint64          `json:"expected_revision"`
+		Operations       json.RawMessage `json:"operations"`
+	}{canvasAgentContract, revision, operations})
+	return body
+}
+
+func validateCanvasEditReceipt(receipt *canvasAgentReceipt, project, key string, expected map[string]bool) *failure {
+	if !strings.EqualFold(receipt.ProjectID, project) || !strings.EqualFold(receipt.OperationID, key) ||
+		receipt.Revision == 0 || receipt.Results == nil || (receipt.RequestSHA256 != "" && !validHash(receipt.RequestSHA256)) {
+		return invalidCanvasAgentReply()
+	}
+	seen := make(map[string]bool, len(receipt.Results))
+	for _, row := range receipt.Results {
+		if !nodePattern.MatchString(row.OpID) || seen[row.OpID] || row.AffectedIDs == nil || (expected != nil && !expected[row.OpID]) {
+			return invalidCanvasAgentReply()
+		}
+		seen[row.OpID] = true
+		for _, id := range row.AffectedIDs {
+			if !validProductionID(id) {
+				return invalidCanvasAgentReply()
+			}
+		}
+	}
+	receipt.ProjectID, receipt.OperationID = project, key
+	return nil
+}
+
 func (c *client) uploadCanvasAsset(ctx context.Context, o options, result output) (output, *failure) {
+	return c.uploadCanvasAssetMatching(ctx, o, result, "")
+}
+
+func (c *client) uploadCanvasAssetMatching(ctx context.Context, o options, result output, expectedHash string) (output, *failure) {
 	mimeType := extensionMIME[strings.ToLower(filepath.Ext(o.file))]
 	kind, _, _ := strings.Cut(mimeType, "/")
 	limit := int64(maxProductionImageBytes)
@@ -767,6 +783,9 @@ func (c *client) uploadCanvasAsset(ctx context.Context, o options, result output
 	source := reference{value: &o.file, label: "canvas " + kind, kind: kind}
 	if problem := productionLocalReference(&source, ".", limit); problem != nil {
 		return result, problem
+	}
+	if expectedHash != "" && source.hash != expectedHash {
+		return result, fail("canvas_tool_input_changed", "The saved tool output has changed. Restore the original file before resuming.")
 	}
 	staged, problem := c.stageProductionMedia(ctx, &result, source)
 	if problem != nil {

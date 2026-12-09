@@ -12,6 +12,7 @@ import (
 	"image"
 	"io"
 	"math"
+	"mime"
 	"os"
 	"path"
 	"path/filepath"
@@ -444,62 +445,65 @@ func orderedAssets(n canvasSnapshotNode) []canvasSnapshotAsset {
 	return assets
 }
 
-// readWebArchive opens a web canvas zip and validates projects.json.
-func readWebArchive(file string) (*zip.ReadCloser, *webExportFile, map[string]*zip.File, *failure) {
+// readWebArchive reads the ZIP from the same file handle that was hashed for the request.
+func readWebArchive(file *os.File) (*webExportFile, map[string]*zip.File, *failure) {
 	invalid := func(msg string) *failure { return fail("invalid_canvas_archive", msg) }
-	zr, err := zip.OpenReader(file)
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, nil, invalid("Cannot read the zip archive.")
+	}
+	zr, err := zip.NewReader(file, info.Size())
 	if err != nil {
-		return nil, nil, nil, invalid("Cannot open the zip archive.")
+		return nil, nil, invalid("Cannot open the zip archive.")
 	}
 	if len(zr.File) > maxArchiveEntries {
-		zr.Close()
-		return nil, nil, nil, invalid("The archive has too many entries.")
+		return nil, nil, invalid("The archive has too many entries.")
 	}
 	entries := map[string]*zip.File{}
 	var total uint64
 	for _, f := range zr.File {
+		if f.UncompressedSize64 > maxArchiveBytes-total {
+			return nil, nil, invalid("The archive expands beyond 4 GiB.")
+		}
+		if entries[f.Name] != nil {
+			return nil, nil, invalid("The archive contains duplicate entry names.")
+		}
 		total += f.UncompressedSize64
 		entries[f.Name] = f
 	}
-	if total > maxArchiveBytes {
-		zr.Close()
-		return nil, nil, nil, invalid("The archive expands beyond 4 GiB.")
-	}
 	index := entries["projects.json"]
 	if index == nil || index.UncompressedSize64 > maxArchiveIndexSize {
-		zr.Close()
-		return nil, nil, nil, invalid("The archive has no projects.json from the canvas web export.")
+		return nil, nil, invalid("The archive has no projects.json from the canvas web export.")
 	}
 	rc, err := index.Open()
 	if err != nil {
-		zr.Close()
-		return nil, nil, nil, invalid("Cannot read projects.json.")
+		return nil, nil, invalid("Cannot read projects.json.")
 	}
 	raw, err := io.ReadAll(io.LimitReader(rc, maxArchiveIndexSize+1))
 	rc.Close()
 	var data webExportFile
 	d := json.NewDecoder(strings.NewReader(string(raw)))
 	d.UseNumber()
-	if err != nil || d.Decode(&data) != nil {
-		zr.Close()
-		return nil, nil, nil, invalid("projects.json is not a canvas export.")
+	if err != nil || len(raw) > maxArchiveIndexSize || d.Decode(&data) != nil || d.Decode(new(json.RawMessage)) != io.EOF {
+		return nil, nil, invalid("projects.json is not a canvas export.")
 	}
 	if errs := validateWebExport(&data); len(errs) > 0 {
-		zr.Close()
 		if len(errs) > 5 {
 			errs = append(errs[:5], "...")
 		}
-		return nil, nil, nil, invalid("projects.json failed the web's validation: " + strings.Join(errs, "; "))
+		return nil, nil, invalid("projects.json failed the web's validation: " + strings.Join(errs, "; "))
 	}
-	return zr, &data, entries, nil
+	return &data, entries, nil
 }
 
-func (c *client) importCanvasArchive(ctx context.Context, o options, result output) (output, *failure) {
-	zr, data, entries, problem := readWebArchive(o.tool.ins[0])
+// prepareCanvasImport fixes the destination, IDs and operation order before
+// the runner uploads or submits anything. Retries can then reuse this plan.
+func (c *client) prepareCanvasImport(ctx context.Context, o options, result output, archive *os.File) (output, *canvasToolState, map[string]*zip.File, *failure) {
+	archivePath := absPath(o.tool.ins[0])
+	data, entries, problem := readWebArchive(archive)
 	if problem != nil {
-		return result, problem
+		return result, nil, nil, problem
 	}
-	defer zr.Close()
 	item := &data.Projects[0]
 	if o.tool.sourceProject != "" {
 		item = nil
@@ -509,22 +513,26 @@ func (c *client) importCanvasArchive(ctx context.Context, o options, result outp
 			}
 		}
 		if item == nil {
-			return result, fail("usage", "The archive has no project "+o.tool.sourceProject+".")
+			return result, nil, nil, fail("usage", "The archive has no project "+o.tool.sourceProject+".")
 		}
 	} else if len(data.Projects) > 1 {
 		ids := make([]string, len(data.Projects))
 		for i, p := range data.Projects {
 			ids[i] = p.Project.ID
 		}
-		return result, fail("usage", "The archive holds several projects. Choose one with --source-project: "+strings.Join(ids, ", "))
+		return result, nil, nil, fail("usage", "The archive holds several projects. Choose one with --source-project: "+strings.Join(ids, ", "))
 	}
 	tr := &canvasToolResult{Tool: "import", Outputs: []canvasToolOutput{}}
 	result.CanvasTool = tr
+	mediaHashes, problem := validateCanvasImportMedia(item, entries, tr)
+	if problem != nil {
+		return result, nil, nil, problem
+	}
 
 	if o.project == "" {
 		created, problem := c.createCanvasForRun(ctx, o)
 		if problem != nil {
-			return created, problem
+			return created, nil, nil, problem
 		}
 		created.CanvasTool = tr
 		result = created
@@ -533,46 +541,98 @@ func (c *client) importCanvasArchive(ctx context.Context, o options, result outp
 	snapshot, problem := c.readCanvasSnapshot(ctx, o.project)
 	if problem != nil {
 		c.addProjectConsent(&result, problem)
-		return result, problem
+		return result, nil, nil, problem
 	}
-	work, err := os.MkdirTemp("", "ifytv-import-*")
-	if err != nil {
-		return result, fail("output_unwritable", "Cannot create a temporary directory.")
+	if o.revision != 0 && snapshot.Revision != o.revision {
+		return result, nil, nil, fail("canvas_revision_changed", fmt.Sprintf("The canvas is at revision %d, not %d. Inspect it again before editing.", snapshot.Revision, o.revision))
 	}
-	defer os.RemoveAll(work)
-
-	plan, problem := c.planCanvasImport(ctx, o, item, entries, snapshot, work, tr)
+	batches, problem := planCanvasImport(item, mediaHashes, snapshot, tr)
 	if problem != nil {
-		return result, problem
+		return result, nil, nil, problem
 	}
-	key := o.production.requestID
-	if key == "" {
-		if key, err = newKey(); err != nil {
-			return result, fail("state_unavailable", "Cannot generate a request ID.")
-		}
-	}
-	revision := snapshot.Revision
-	tr.Revision = revision
-	for batch, start := 0, 0; start < len(plan); batch++ {
-		end := min(start+maxCanvasAgentOperations, len(plan))
-		receipt, problem := c.runToolEdit(ctx, o, work, tr, revision, plan[start:end], derivedKey(key, batch))
-		if problem != nil {
-			c.report(fmt.Sprintf("import stopped after %d of %d operations", start, len(plan)))
-			return result, problem
-		}
-		revision = receipt.Revision
-		start = end
-	}
-	tr.Archive.Path = absPath(o.tool.ins[0])
+	tr.Revision = snapshot.Revision
+	tr.Archive.Path = archivePath
 	c.addCanvasLocation(&result, o.project, "")
-	result.Status = "succeeded"
-	return result, nil
+	return result, &canvasToolState{ProjectID: o.project, Result: tr, Batches: batches}, entries, nil
+}
+
+// Check referenced payloads before creating a destination, staging uploads or
+// editing a card. Reading through EOF also verifies the ZIP entry's checksum.
+func validateCanvasImportMedia(item *webExportItem, entries map[string]*zip.File, tr *canvasToolResult) (map[string]string, *failure) {
+	files := map[string]webExportAsset{}
+	for _, asset := range item.Files {
+		if _, exists := files[asset.StorageKey]; exists {
+			return nil, fail("invalid_canvas_archive", "The archive contains duplicate media storage keys.")
+		}
+		files[asset.StorageKey] = asset
+	}
+	hashes := map[string]string{}
+	for _, node := range item.Project.Nodes {
+		if node.Type != "image" && node.Type != "video" && node.Type != "audio" {
+			continue
+		}
+		for _, key := range webStorageKeys(node) {
+			asset, exists := files[key]
+			entry := entries[asset.Path]
+			var problem string
+			switch {
+			case !exists || entry == nil:
+				problem = "file is missing from the ZIP"
+			case !entry.Mode().IsRegular() || entry.UncompressedSize64 == 0 || *asset.Bytes != float64(entry.UncompressedSize64):
+				problem = "file type or size differs from the archive index"
+			case hashes[asset.Path] == "":
+				r, err := entry.Open()
+				if err != nil {
+					problem = "file cannot be opened"
+					break
+				}
+				h := sha256.New()
+				n, readErr := io.Copy(h, r)
+				if closeErr := r.Close(); readErr != nil || closeErr != nil || uint64(n) != entry.UncompressedSize64 {
+					problem = "file is incomplete or its ZIP checksum is invalid"
+					break
+				}
+				hashes[asset.Path] = hex.EncodeToString(h.Sum(nil))
+			}
+			if problem != "" {
+				tr.Skipped = append(tr.Skipped, "node "+node.ID+": "+key+": "+problem)
+			}
+		}
+	}
+	if len(tr.Skipped) != 0 {
+		return nil, fail("invalid_canvas_archive", "The archive contains missing or damaged card media: "+tr.Skipped[0]+". Re-export it before importing.")
+	}
+	return hashes, nil
+}
+
+func canvasImportExtension(asset webExportAsset, kind string) string {
+	typ, _, _ := mime.ParseMediaType(asset.MIMEType)
+	switch typ {
+	case "audio/x-m4a", "audio/m4a":
+		typ = "audio/mp4"
+	case "audio/wave", "audio/x-wav", "audio/vnd.wave":
+		typ = "audio/wav"
+	}
+	ext := strings.ToLower(path.Ext(asset.Path))
+	if extType := extensionMIME[ext]; strings.HasPrefix(extType, kind+"/") &&
+		(typ == extType || typ == "" || typ == "application/octet-stream") {
+		return ext
+	}
+	if !strings.HasPrefix(typ, kind+"/") {
+		return ""
+	}
+	var matched string
+	for ext, mimeType := range webExtensionMIME {
+		if typ == mimeType && extensionMIME[ext] == typ && (matched == "" || ext < matched) {
+			matched = ext
+		}
+	}
+	return matched
 }
 
 // planCanvasImport turns one web project into ordered canvas edit operations:
-// groups (parents first), cards with their uploaded files, then links.
-func (c *client) planCanvasImport(ctx context.Context, o options, item *webExportItem, entries map[string]*zip.File,
-	snapshot *canvasSnapshot, work string, tr *canvasToolResult) ([]map[string]any, *failure) {
+// groups (parents first), cards with their media references, then links.
+func planCanvasImport(item *webExportItem, mediaHashes map[string]string, snapshot *canvasSnapshot, tr *canvasToolResult) ([]canvasToolBatch, *failure) {
 	p := item.Project
 	files := map[string]webExportAsset{}
 	for _, f := range item.Files {
@@ -584,6 +644,9 @@ func (c *client) planCanvasImport(ctx context.Context, o options, item *webExpor
 	}
 	for _, n := range snapshot.Nodes {
 		taken[n.ID] = true
+	}
+	for _, connection := range snapshot.Connections {
+		taken[connection.ID] = true
 	}
 	ids := map[string]string{}
 	mapID := func(orig string) string {
@@ -623,6 +686,7 @@ func (c *client) planCanvasImport(ctx context.Context, o options, item *webExpor
 
 	// Groups, parents before children; a cycle drops the parent link.
 	var ops []map[string]any
+	uploads := map[string]canvasToolUpload{}
 	info := &canvasArchiveInfo{ProjectID: p.ID}
 	tr.Archive = info
 	byID := map[string]webNode{}
@@ -689,35 +753,20 @@ func (c *client) planCanvasImport(ctx context.Context, o options, item *webExpor
 		if n.Type == "text" {
 			continue
 		}
-		for _, key := range webStorageKeys(n) {
-			f, ok := files[key]
-			entry := entries[f.Path]
-			if !ok || entry == nil {
-				tr.Skipped = append(tr.Skipped, "node "+n.ID+": file "+key+" is not in the archive")
-				continue
-			}
-			ext := strings.ToLower(path.Ext(f.Path))
-			if ext == "" || extensionMIME[ext] == "" {
-				for e, m := range webExtensionMIME {
-					if m == f.MIMEType && extensionMIME[e] != "" {
-						ext = e
-					}
-				}
-			}
-			if extensionMIME[ext] == "" || !strings.HasPrefix(extensionMIME[ext], n.Type+"/") {
+		keys := webStorageKeys(n)
+		if content, _ := n.Metadata["content"].(string); len(keys) == 0 && strings.TrimSpace(content) != "" {
+			tr.Skipped = append(tr.Skipped, "node "+n.ID+": its displayed media is not embedded in the archive")
+		}
+		for _, key := range keys {
+			f := files[key]
+			ext := canvasImportExtension(f, n.Type)
+			if ext == "" {
 				tr.Skipped = append(tr.Skipped, "node "+n.ID+": file "+key+" ("+f.MIMEType+") cannot be uploaded to a "+n.Type+" card")
 				continue
 			}
-			local := filepath.Join(work, fmt.Sprintf("file-%d%s", info.Files+1, ext))
-			if problem := extractZipEntry(entry, local); problem != nil {
-				return nil, problem
-			}
-			uploadID, problem := c.uploadToolOutput(ctx, o, local)
-			if problem != nil {
-				return nil, problem
-			}
-			os.Remove(local)
-			ops = append(ops, map[string]any{"op_id": fmt.Sprintf("a%d", len(ops)+1), "type": "asset.attach", "node_id": nodeID, "upload_id": uploadID})
+			opID := fmt.Sprintf("a%d", len(ops)+1)
+			uploads[opID] = canvasToolUpload{Entry: f.Path, Extension: ext, SHA256: mediaHashes[f.Path]}
+			ops = append(ops, map[string]any{"op_id": opID, "type": "asset.attach", "node_id": nodeID})
 			info.Files++
 		}
 	}
@@ -738,7 +787,21 @@ func (c *client) planCanvasImport(ctx context.Context, o options, item *webExpor
 	if len(ops) == 0 {
 		return nil, fail("invalid_canvas_archive", "The archive has nothing the device API can recreate.")
 	}
-	return ops, nil
+	var batches []canvasToolBatch
+	for start := 0; start < len(ops); start += maxCanvasAgentOperations {
+		batch := canvasToolBatch{Operations: ops[start:min(start+maxCanvasAgentOperations, len(ops))]}
+		for _, op := range batch.Operations {
+			opID, _ := op["op_id"].(string)
+			if upload, ok := uploads[opID]; ok {
+				if batch.Uploads == nil {
+					batch.Uploads = map[string]canvasToolUpload{}
+				}
+				batch.Uploads[opID] = upload
+			}
+		}
+		batches = append(batches, batch)
+	}
+	return batches, nil
 }
 
 // webStorageKeys returns a media card's stored files, the displayed one first.
@@ -781,8 +844,8 @@ func extractZipEntry(entry *zip.File, dest string) *failure {
 	if err != nil {
 		return fail("output_unwritable", "Cannot extract an archive file.")
 	}
-	_, err = io.Copy(f, io.LimitReader(rc, int64(entry.UncompressedSize64)+1))
-	if cerr := f.Close(); err != nil || cerr != nil {
+	n, err := io.Copy(f, io.LimitReader(rc, int64(entry.UncompressedSize64)+1))
+	if cerr := f.Close(); err != nil || cerr != nil || uint64(n) != entry.UncompressedSize64 {
 		return fail("invalid_canvas_archive", "Cannot extract "+entry.Name+" from the archive.")
 	}
 	return nil

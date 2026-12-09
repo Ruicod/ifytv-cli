@@ -13,8 +13,8 @@ import (
 func TestNormalizeCanvasNodeSpecChecksWebCardOptions(t *testing.T) {
 	for spec, ok := range map[string]bool{
 		`{"prompt":"p","size":"2048x1152","quality":"high","background":"transparent","count":1}`: true,
-		`{"prompt":"p","mask_asset_id":"11111111-1111-4111-8111-111111111111"}`:                     true,
-		`{"text":"hi","format":"wav","speed":1.5,"volume":"0.5","pitch":-3,"instructions":"轻声"}`:     true,
+		`{"prompt":"p","mask_asset_id":"11111111-1111-4111-8111-111111111111"}`:                   true,
+		`{"text":"hi","format":"wav","speed":1.5,"volume":"0.5","pitch":-3,"instructions":"轻声"}`:  true,
 		`{"size":"1000x1000"}`: false, `{"size":"4096x1024"}`: false, `{"size":"3072x1008"}`: false,
 		`{"quality":"ultra"}`: false, `{"background":"white"}`: false, `{"count":2}`: false,
 		`{"mask_asset_id":"mask.png"}`: false, `{"format":"flac"}`: false, `{"speed":5}`: false,
@@ -28,6 +28,15 @@ func TestNormalizeCanvasNodeSpecChecksWebCardOptions(t *testing.T) {
 	same := json.RawMessage(`{"mode":"omni","prompt":"p"}`)
 	if out, _ := normalizeCanvasNodeSpec(same); string(out) != string(same) {
 		t.Fatalf("gateway modes must pass through unchanged: %s", out)
+	}
+	for _, input := range []string{`{"count":1}`, `{"count":"1"}`, `{"count":1.0}`} {
+		out, problem := normalizeCanvasNodeSpec(json.RawMessage(input))
+		var spec struct {
+			Count int `json:"count"`
+		}
+		if problem != nil || json.Unmarshal(out, &spec) != nil || spec.Count != 1 {
+			t.Errorf("%s: site requires integer count 1; got %s (%v)", input, out, problem)
+		}
 	}
 	for card, gateway := range map[string]string{"text": "text_to_video", "motion": "image_to_video", "edit": "omni", "extend": "omni"} {
 		out, problem := normalizeCanvasNodeSpec(json.RawMessage(`{"mode":"` + card + `","duration":5}`))

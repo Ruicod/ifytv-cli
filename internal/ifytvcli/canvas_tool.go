@@ -60,7 +60,9 @@ With --project the source is --in, or else the selected asset of --node (or --as
 --attach new uploads each image/video/audio output to a new card beside --node and links the
 source card to it. --attach replace adds the single output to --node and selects it.
 Edits start from the latest revision; --revision N fails if the canvas has moved on.
---request-id UUID keys the first edit batch; later batches derive their keys from it.`
+--request-id UUID saves cloud edit batches locally. After interruption rerun the original
+command with the same request ID, arguments and files to resume the first incomplete batch.
+Add --restage-expired only if a saved batch was rejected because its staged upload expired.`
 
 type canvasToolOptions struct {
 	name                string
@@ -76,7 +78,9 @@ type canvasToolOptions struct {
 	minShotMS           int64
 	seconds, threshold  float64
 	invert, hflip       bool
+	restageExpired      bool
 	set                 map[string]bool
+	intentFlags         map[string]string
 }
 
 var canvasToolFlags = map[string][]string{
@@ -143,6 +147,7 @@ func parseCanvasTool(args []string) (options, *failure) {
 	f.StringVar(&o.asset, "asset", "", "")
 	addRevisionFlag(f, &o)
 	f.StringVar(&o.production.requestID, "request-id", "", "")
+	f.BoolVar(&t.restageExpired, "restage-expired", false, "")
 	f.StringVar(&t.attach, "attach", "", "")
 	f.StringVar(&t.title, "title", "", "")
 	f.StringVar(&o.run, "run", "", "")
@@ -178,10 +183,16 @@ func parseCanvasTool(args []string) (options, *failure) {
 		return o, fail("usage", "Invalid canvas tool arguments. See ifytv canvas tool --help.")
 	}
 	t.set = map[string]bool{}
-	common := []string{"in", "out", "project", "authorization-id", "node", "asset", "revision", "request-id", "attach", "title"}
+	t.intentFlags = map[string]string{}
+	common := []string{"in", "out", "project", "authorization-id", "node", "asset", "revision", "request-id", "restage-expired", "attach", "title"}
 	var bad []string
 	f.Visit(func(fl *flag.Flag) {
 		t.set[fl.Name] = true
+		switch fl.Name {
+		case "authorization-id", "request-id", "restage-expired", "project", "in", "out", "node", "asset":
+		default:
+			t.intentFlags[fl.Name] = fl.Value.String()
+		}
 		if !slices.Contains(common, fl.Name) && !slices.Contains(allowed, fl.Name) {
 			bad = append(bad, "--"+fl.Name)
 		}
@@ -236,6 +247,9 @@ func validateCanvasTool(o *options) *failure {
 		}
 	default:
 		return usage("--attach must be new or replace.")
+	}
+	if t.restageExpired && (o.production.requestID == "" || t.attach == "" && t.name != "import") {
+		return usage("--restage-expired requires an original --request-id and a cloud attachment or import.")
 	}
 	if t.title != "" && !validProductionText(t.title, 200) {
 		return usage("--title must be short plain text.")

@@ -193,6 +193,9 @@ func planWorkflow(payload workflowPayload, requestID string, dx, dy float64) ([]
 		}
 		if node.Prompt != "" {
 			op["prompt"] = node.Prompt
+			if node.Kind == "text" {
+				op["text"] = node.Prompt
+			}
 		}
 		if node.Model != "" {
 			op["settings"] = map[string]any{"model": node.Model}
@@ -296,23 +299,27 @@ func planWorkflow(payload workflowPayload, requestID string, dx, dy float64) ([]
 // Batches of at most 64 operations are not atomic together; retrying with the
 // same --request-id replays the batches the site already applied.
 func (c *client) applyWorkflow(ctx context.Context, o options, result output) (output, *failure) {
-	raw, problem := c.sendLibraryJSON(ctx, http.MethodPost, "/api/v1/cli/workflows/"+o.lib.workflow+"/use", "", nil, http.StatusOK)
-	if problem != nil {
+	var item struct {
+		ID            string           `json:"id"`
+		Version       int              `json:"version"`
+		LegacyVersion int              `json:"current_version"`
+		Payload       *workflowPayload `json:"payload"`
+	}
+	path := "/api/v1/cli/workflows/" + o.lib.workflow + "/use"
+	if problem := c.json(ctx, http.MethodPost, path, nil, o.production.requestID, true, &item, http.StatusOK); problem != nil {
 		return result, libraryCLIFailure(o.command, problem)
 	}
-	var item struct {
-		ID             string           `json:"id"`
-		CurrentVersion int              `json:"current_version"`
-		Payload        *workflowPayload `json:"payload"`
-	}
-	if json.Unmarshal(raw, &item) != nil || item.ID != o.lib.workflow || item.Payload == nil {
+	if item.ID != o.lib.workflow || item.Payload == nil {
 		return result, fail("invalid_response", "The site did not return the requested workflow.")
 	}
 	ops, plan, problem := planWorkflow(*item.Payload, o.production.requestID, o.lib.x, o.lib.y)
 	if problem != nil {
 		return result, problem
 	}
-	plan.WorkflowID, plan.Version = item.ID, item.CurrentVersion
+	plan.WorkflowID, plan.Version = item.ID, item.Version
+	if plan.Version == 0 {
+		plan.Version = item.LegacyVersion
+	}
 	project := "/api/v1/cli/projects/" + o.project
 	revision := o.revision
 	for chunk := 0; chunk*maxCanvasAgentBatch < len(ops); chunk++ {

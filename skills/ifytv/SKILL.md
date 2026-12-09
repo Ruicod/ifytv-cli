@@ -60,6 +60,7 @@ ifytv canvas analyze --project "$PROJECT" --node "$SKILL_NODE" --revision "$REVI
 - **额度。** 上传或配音前可用 `ifytv account usage --authorization-id "$AUTH" --json` 看个人空间用量、当日上传次数和当日免费配音次数。它不含账户余额，余额以报价和提交回执为准。
 - **素材库与工作流。** 需设备授权勾选「素材库」「工作流」，未勾选时返回 `asset_library_scope_required` 或 `workflows_scope_required`，让用户重新授权。`assets list|upload|update|delete|folders` 管理个人素材库，`assets insert --node --revision --request-id` 把库内素材挂到已有卡，`assets save` 把画布素材存入素材库。`workflow list|get|create|update|versions|fork|favorite` 管理工作流。`workflow apply --project --revision --request-id` 把工作流的卡和连线放进画布，技能卡跳过，返回 `workflow_apply.stages` 生成顺序和 `pending_assets`（用 `workflow asset` 下载后上传挂接），再按顺序逐卡报价生成。公开、发布和分享另需「分享与成员」勾选（缺少时返回 `share_scope_required`），每次执行前取得用户同意。字段见 [素材库与工作流](references/interfaces.md#素材库与工作流)。
 - **请求键。** 每次编辑和每次生成各用一个提交前已保存的新 UUID。响应丢失时先用原 UUID 查 `canvas edit-status` 或 `canvas run-status`，查不到再用原 UUID、原文件和原 `revision` 重发同一条命令。换内容必须换 UUID。
+- **媒体工具和 ZIP 续做。** 执行 `canvas tool … --attach new|replace` 或 `canvas tool import` 前保存 `--request-id`、参数和原始文件。中断后在同一台设备重跑原命令，传原请求键、原修订号和原路径。CLI 会查回原批次并续做未完成的操作。遇到协作冲突先重读快照，按原回执核对已写入的卡片。[本地媒体工具](references/interfaces.md#本地媒体工具)
 
 ## 数字人口播与灵感库
 

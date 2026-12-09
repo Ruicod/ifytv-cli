@@ -143,7 +143,11 @@ ifytv canvas fetch --project "$PROJECT" --asset "$ASSET" --out "$OUT" --authoriz
 
 ### 本地媒体工具
 
-网页在浏览器本地完成、不调模型的卡片工具，用 `canvas tool` 在本机复现（Go 标准库 + 本机 FFmpeg/ffprobe）。裁剪、旋转、拆分、截帧、切片、分离音轨这类确定性编辑一律用它，不要提交模型生成，也不产生费用。只给 `--in` 时只读写本地文件。给 `--project` 时以 `--node` 卡片当前选中的素材（或 `--asset`）为源，`--attach new` 为每个图片/视频/音频产物建新卡放在源卡右侧并从源卡连线，`--attach replace` 把唯一产物挂到 `--node` 并选中。写入沿用 `canvas upload` 与 `canvas edit`，每批至多 64 条，`--revision` 与最新快照不符时拒绝。回执 `canvas_tool{tool,outputs[{path,kind,role,width,height,duration_ms}],cards[{node_id,asset_id,upload_id}],edits[{request_id,revision}],revision,shots?,archive?,skipped?}`。中断后用 `edits[].request_id` 查 `canvas edit-status`。
+网页在浏览器本地完成的裁剪、旋转、拆分、截帧、切片和分离音轨，用 `canvas tool` 在本机执行（Go 标准库与 FFmpeg/ffprobe）。只给 `--in` 时只读写本地文件。给 `--project` 时以 `--node` 卡片当前选中的素材（或 `--asset`）为源。`--attach new` 为每份产物建卡并从源卡连线，`--attach replace` 把唯一产物挂到原卡并选中。
+
+挂卡和 ZIP 导入前，保存 `--request-id` UUID 和原命令。第一次写入沿用快照或指定的 `--revision`，每批最多 64 条。中断后在同一台设备保留 `IFYTV_STATE_DIR`、原输出文件或 ZIP，重跑完整原命令。CLI 会按原批次查询回执，已受理的继续下一批，缺少回执的按保存的请求提交。回执 `canvas_tool.edits[]` 列出批次的 `request_id` 和实际 `revision`，也可用 `canvas edit-status` 查询。
+
+暂存素材过期或原批次提示素材已不存在时，先读快照核对目标卡和当前修订号。确认是原暂存失效后，在原命令加 `--restage-expired`。CLI 再查原回执，并且只在重放原批次被站点拒绝后，校验原文件并重新暂存。遇到协作冲突或本地状态丢失，按原回执和快照核对已写入的卡片，再处理剩余操作。
 
 ```sh
 ifytv canvas tool crop --rect 0.1,0.2,0.5,0.5 --project "$PROJECT" --node "$NODE" --out crop.png --attach new --authorization-id "$AUTH" --json
@@ -192,7 +196,7 @@ ifytv canvas tool frame --at last --in shot.mp4 --out last.png --json
 | `workflow asset --asset asset_UUID --out F` | `GET /api/v1/cli/workflow-assets/{id}` | 下载卡片引用的素材 |
 | `workflow apply --workflow --project --revision --request-id [--x --y]` | `POST .../use` + 画布操作 | 见下 |
 
-`workflow apply` 在 CLI 侧把工作流卡片转成 `node.create` 和 `connection.create`，先建卡后连线，每批最多 64 条。卡片 ID 为 `wf-<请求键前12位>-<序号>`。多批之间不是原子的：中途失败时回执列出已完成批次，用同一 `--request-id` 和原 `--revision` 重发可续做。技能卡不上画布，列在 `skipped`，经过它的连线改为直连。卡片自带素材不搬运，列在 `pending_assets`。`stages` 是可并行生成的分层顺序，`dependencies` 是每张卡的上游卡。
+`workflow apply` 把工作流的卡片和连线放进画布，包括文本卡正文。回执的 `workflow_apply.version` 是实际套用的版本。先建卡后连线，每批最多 64 条，卡片 ID 为 `wf-<请求键前12位>-<序号>`。工作流版本相同且画布没有其他改动时，用同一 `--request-id` 和原 `--revision` 续做。中途失败先查看回执中的已完成批次。技能卡列在 `skipped`，经过它的连线改为直连。需下载并挂接的素材列在 `pending_assets`。`stages` 是可并行生成的分层顺序，`dependencies` 是每张卡的上游卡。
 
 ### 公开 rc.5 的单镜入口
 

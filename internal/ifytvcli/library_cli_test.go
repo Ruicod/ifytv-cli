@@ -124,13 +124,16 @@ func TestWorkflowApplyPlacesCardsAndReturnsPlan(t *testing.T) {
 	for i := 3; i < 70; i++ {
 		nodes = append(nodes, map[string]any{"kind": "text", "title": "t"})
 	}
-	payload, _ := json.Marshal(map[string]any{"id": workflowTestID, "current_version": 3, "payload": map[string]any{"nodes": nodes, "connections": connections, "inputs": []any{}}})
+	payload, _ := json.Marshal(map[string]any{"id": workflowTestID, "version": 3, "payload": map[string]any{"nodes": nodes, "connections": connections, "inputs": []any{}}})
 	var mu sync.Mutex
 	var keys []string
 	var revisions []uint64
 	pin := cloudEpisodeTestSite(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == "POST" && r.URL.Path == "/api/v1/cli/workflows/"+workflowTestID+"/use":
+			if key := r.Header.Get("Idempotency-Key"); key != cloudEpisodeRequest {
+				t.Errorf("workflow use key = %q, want %q", key, cloudEpisodeRequest)
+			}
 			jsonReply(w, 200, string(payload))
 		case r.Method == "POST" && r.URL.Path == "/api/v1/cli/projects/"+projectID+"/operations":
 			var batch struct {
@@ -149,6 +152,12 @@ func TestWorkflowApplyPlacesCardsAndReturnsPlan(t *testing.T) {
 				if op["type"] == "node.create" && op["kind"] == "skill" {
 					t.Error("skill card placed on canvas")
 				}
+				if op["title"] == "脚本" && (op["text"] != "写" || op["prompt"] != "写") {
+					t.Errorf("script card did not preserve its body and prompt: %v", op)
+				}
+				if op["title"] == "分镜" && (op["prompt"] != "画" || op["text"] != nil) {
+					t.Errorf("storyboard prompt was not placed on the image card: %v", op)
+				}
 				results[i] = map[string]any{"op_id": op["op_id"], "affected_ids": []string{}}
 			}
 			reply, _ := json.Marshal(map[string]any{"project_id": projectID, "operation_id": key, "revision": batch.ExpectedRevision + 1, "results": results})
@@ -164,6 +173,9 @@ func TestWorkflowApplyPlacesCardsAndReturnsPlan(t *testing.T) {
 		t.Fatalf("batches keys=%v revisions=%v", keys, revisions)
 	}
 	apply := out["workflow_apply"].(map[string]any)
+	if apply["version"] != float64(3) {
+		t.Errorf("workflow version = %v, want 3", apply["version"])
+	}
 	if apply["revision"] != float64(12) || len(apply["node_ids"].([]any)) != 69 || len(apply["skipped"].([]any)) != 1 {
 		t.Fatalf("apply %v", apply)
 	}

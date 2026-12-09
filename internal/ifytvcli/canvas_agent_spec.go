@@ -60,8 +60,15 @@ func normalizeCanvasNodeSpec(raw json.RawMessage) (json.RawMessage, *failure) {
 	if mask, found, ok := text("mask_asset_id"); found && (!ok || !validUUID(mask)) {
 		return bad("Use a canvas PNG asset UUID for mask_asset_id.")
 	}
-	if count, found, ok := number("count"); found && (!ok || count != 1) {
-		return bad("Card generation makes one image per approved run; keep count at 1 and start another approved run for more candidates.")
+	changed := false
+	if count, found, ok := number("count"); found {
+		if !ok || count != 1 {
+			return bad("Card generation makes one image per approved run; keep count at 1 and start another approved run for more candidates.")
+		}
+		if string(fields["count"]) != "1" {
+			fields["count"] = json.RawMessage("1")
+			changed = true
+		}
 	}
 	if format, found, ok := text("format"); found && (!ok || (format != "mp3" && format != "wav")) {
 		return bad("Audio format must be mp3 or wav.")
@@ -86,10 +93,13 @@ func normalizeCanvasNodeSpec(raw json.RawMessage) (json.RawMessage, *failure) {
 		}
 	}
 	mode, found, ok := text("mode")
-	if !found || !ok || canvasAgentVideoModes[mode] == "" {
+	if mapped := canvasAgentVideoModes[mode]; found && ok && mapped != "" {
+		fields["mode"], _ = json.Marshal(mapped)
+		changed = true
+	}
+	if !changed {
 		return raw, nil
 	}
-	fields["mode"], _ = json.Marshal(canvasAgentVideoModes[mode])
 	out, err := json.Marshal(fields)
 	if err != nil {
 		return bad("The card spec could not be encoded.")

@@ -34,6 +34,12 @@ ifytv video status --task "$TASK" --authorization-id "$AUTH" --json
 ifytv video wait --task "$TASK" --authorization-id "$AUTH" --json
 ```
 
+## 恢复画布 ZIP 导入
+
+开始 `canvas tool import` 时记录 `--request-id`，导入已有画布时同时记录 `--revision`。中断后在原设备和站点使用同账号，带原请求 ID、参数和 ZIP 重跑。CLI 在私有状态目录 `canvas-tools` 中保留原请求字节和受理回执，先查询待确认批次，再从未完成的批次继续。`--run` 使用原运行名恢复已创建的画布。
+
+`invalid_canvas_archive` 表示归档无效或引用的媒体缺失、长度或校验和有误。重新导出完整 ZIP 后使用新的请求 ID。`canvas_import_incomplete` 表示受支持的内容已提交，`canvas_tool.skipped` 列出无法恢复的内容。若暂存到期，保留 `canvas_tool.edits` 已确认的批次和原请求，先核对原画布与未完成批次。站点确认原批次未受理且暂存失效时，同一命令可加 `--restage-expired` 重传该批媒体。直接换请求 ID 重跑整个归档会重复导入已提交的卡片。
+
 ## 错误分支
 
 | 可见错误 | 我方动作与给用户的反馈 |
