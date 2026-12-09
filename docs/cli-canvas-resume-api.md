@@ -75,3 +75,31 @@
 未受理的版本冲突返回 `409 canvas_revision_changed`。客户端重读快照，核对原目标后再提交。编辑锁、正在执行的生成、已有选片、跨项目素材、非法字段或删除所依赖的卡片都在事务中重新检查。按实际情况返回 `canvas_node_locked`、`canvas_asset_not_found`、`canvas_operation_invalid` 或 `cli_grant_required`。不从通用操作接口写入生成状态、结算字段或资产所有权。批次失败不留部分结果。用户要求删除时才构造删除操作，并由服务端按当前权限与引用关系校验。
 
 Video 本地验收使用同一项目的查看、编辑和生成三种授权，覆盖授权撤回、跨项目素材、同批建卡与连线、浏览器协作回写、版本冲突与同键重放。图片、语音和视频仍分别验证报价、任务恢复和原卡更新。验收通过后，Skill 可在保持 Video 协议不变的情况下更新制作流程。
+
+## 画布管理设备接口
+
+以下路由沿用现有设备授权勾选项，不新增勾选项。「读取」指项目的 CLI 授权（`canvas_cli_grants`），其余列为 `cli_device_authorizations` 上的勾选项。设备请求统一走 `requireCanvasDevice`，路由在 `backend/internal/api/canvas_agent_project_manage.go` 注册并追加到 `episodeRoutes`，`{folder_id}` 按规范小写 UUID 匹配。错误沿用 canvas-agent 的问题响应：修订号不符 `409 canvas_revision_changed`，同键异内容 `409 idempotency_conflict`，缺勾选项 `403 forbidden`（复制与文件夹为 `403 canvas_workspace_scope_required`）。
+
+| 方法与路径 | 权限 | 契约 |
+| --- | --- | --- |
+| `POST /api/v1/cli/projects/{id}/copy` | 新建画布 + 源项目读取 + 目标空间可写成员 | `Idempotency-Key: UUID`，正文 `{workspace_id?,title?}`，缺省复制到源空间、沿用标题。复用 `copyProject`，素材计入目标空间额度。为副本写本设备的 `canvas_cli_grants`，回执记在 `canvas_cli_workspace_receipts`。首次 `201`、重放 `200`：`{project_id,source_project_id,workspace_id,workspace_kind,title,duplicate}`。 |
+| `POST /api/v1/cli/projects/{id}/transfer` | 管理 + 目标空间可写成员 | `{contract,expected_revision,workspace_id}`。复用 `transferLockedProject`：计费归属转移，清空文件夹和所有人的置顶，关闭实时会话。回 `{project_id,workspace_id,folder_id,title,revision}`。 |
+| `PUT /api/v1/cli/projects/{id}/pin` | 读取 | `{pinned:bool}`，按用户保存，不改修订号。回 `{project_id,pinned}`。 |
+| `PUT /api/v1/cli/projects/{id}/folder` | 编辑 | `{contract,expected_revision,folder_id:UUID\|null}`，`null` 回根目录。文件夹不在项目所在空间时 `404 canvas_folder_not_found`。回同 transfer。 |
+| `GET /api/v1/cli/folders?workspace_id=UUID` | 新建画布 + 空间成员 | `{folders[{id,workspace_id,name,created_at,updated_at}]}`。 |
+| `POST /api/v1/cli/folders` | 新建画布 + 空间可写成员 | `Idempotency-Key: UUID` 即文件夹 ID，正文 `{workspace_id,name}`。同键同空间同名重放 `200`，否则 `409`。回文件夹及 `duplicate`。 |
+| `PATCH /api/v1/cli/folders/{folder_id}`；`DELETE …` | 新建画布 + 空间管理员或所有者 | 改名 `{name}`；删除时其中画布回到根目录并各自前进修订号。删除回 `{folder_id,deleted:true}`。 |
+| `GET /api/v1/cli/trash?workspace_id=UUID?` | 管理 | 列出本设备有授权、已删除、自己是创建者或空间管理员的画布：`{items[{project_id,workspace_id,title,revision,deleted_at}],truncated}`，按删除时间倒序最多 100 条。 |
+| `POST /api/v1/cli/projects/{id}/trash/restore` | 管理 + 可管理该画布 | `{contract,expected_revision}`。使用唯一接受已删除项目的锁路径 `lockEpisodeProjectState(…, trashed=true)`，其他设备路由仍把已删除项目当作不存在。回 `canvas_project` 形状，`trashed:false`。彻底删除不在此列。 |
+| `POST /api/v1/cli/projects/{id}/versions` | 编辑 | `Idempotency-Key: UUID` 即版本 ID，正文 `{name?}`，名称最长 160 字节、无控制字符，空时用时间默认名。保存当前快照，不改画布，不需要编辑锁。首次 `201`、同作者同名重放 `200`，否则 `409`。回版本信息（不含快照）及 `duplicate`。 |
+| `DELETE /api/v1/cli/projects/{id}/comments/{comment_id}` | 编辑 + 作者本人或空间管理员/所有者 | 连同回复删除。回 `{comment_id,deleted:true}`，不存在 `404 canvas_version_not_found`。 |
+| `GET /api/v1/cli/projects/{id}/generations?limit=1..200` | 读取 | `{project_id,generations[],records[]}`：`generations` 为本画布 `canvas_node_generations`（字段同网页 `/canvas/projects/{id}/generations`），`records` 为本账号 `generation_history` 中 `projectId` 等于本画布、未删除未进回收站的记录原文，均按时间倒序。 |
+
+`POST …/operations` 新增两种操作，计入「编辑」：
+
+- `project.cover`：`node_id`、可选 `item_id`。卡片须为图片或视频且该卡（或该候选）当前有可用素材，写入与网页 `cloudCoverChange` 相同的 `/cover` 值 `{type,content:"",nodeId,itemId?}`。不带 `node_id` 时删除 `/cover`，恢复自动封面。
+- `project.template`：`template:bool`，置 `/isTemplate` 为 `true` 或删除该字段，不整份替换快照。`isTemplate` 因此加入通用操作可打补丁的顶层字段，网页 `operations` 也可使用。
+
+两者与卡片操作同批提交、同一回执、可 `operation.undo`。它们不涉及卡片，按网页封面补丁的做法不检查卡片编辑锁。
+
+创建批注（设备与网页同一段代码）现在校验 `parent_id` 必须属于同一画布，`mentioned_user_ids` 去重后最多 50 个且都须能打开该画布（空间成员；私有画布限创建者、空间管理员/所有者和画布协作者），否则 `400`。回复通知只查同画布的父批注。

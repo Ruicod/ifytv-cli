@@ -72,8 +72,13 @@ type output struct {
 	CanvasChanges      *canvasAgentChangePage       `json:"canvas_changes,omitempty"`
 	CanvasComments     *canvasAgentCommentPage      `json:"canvas_comments,omitempty"`
 	CanvasComment      *canvasAgentComment          `json:"canvas_comment,omitempty"`
+	CanvasManage       *canvasManageResult          `json:"canvas_manage,omitempty"`
+	CanvasShare        any                          `json:"canvas_share,omitempty"`
 	NodeQuote          *canvasNodeQuote             `json:"node_quote,omitempty"`
 	NodeRun            *canvasNodeRun               `json:"node_run,omitempty"`
+	CanvasTool         *canvasToolResult            `json:"canvas_tool,omitempty"`
+	PaidMedia          json.RawMessage              `json:"paid_media,omitempty"`
+	SkillAnalysis      *canvasSkillAnalysis         `json:"skill_analysis,omitempty"`
 	Duplicate          *bool                        `json:"duplicate,omitempty"`
 	AuthorizationURL   string                       `json:"authorization_url,omitempty"`
 	AuthorizationID    string                       `json:"authorization_id,omitempty"`
@@ -96,6 +101,9 @@ type output struct {
 	EpisodeAudit       *episodeqa.Report            `json:"episode_audit,omitempty"`
 	Library            *libraryPage                 `json:"library,omitempty"`
 	LibraryAsset       *libraryAsset                `json:"library_asset,omitempty"`
+	AssetLibrary       json.RawMessage              `json:"asset_library,omitempty"`
+	Workflow           json.RawMessage              `json:"workflow,omitempty"`
+	WorkflowApply      *workflowApplyResult         `json:"workflow_apply,omitempty"`
 	CapabilityCatalog  *capabilityCatalogPage       `json:"capability_catalog,omitempty"`
 	Capability         *capabilityCatalogDetail     `json:"capability,omitempty"`
 	MediaCapabilities  *productionMediaCapabilities `json:"media_capabilities,omitempty"`
@@ -224,6 +232,12 @@ func render(stdout, stderr io.Writer, result output, jsonMode bool, secrets ...s
 		entry := result.LibraryAsset
 		lines = append(lines, fmt.Sprintf("%s v%d  %s", entry.EntityID, entry.Version, entry.Name))
 	}
+	if len(result.AssetLibrary) != 0 || len(result.Workflow) != 0 {
+		lines = append(lines, "Site reply saved in --json output.")
+	}
+	if apply := result.WorkflowApply; apply != nil {
+		lines = append(lines, fmt.Sprintf("Workflow %s placed %d cards in %d stages at revision %d", apply.WorkflowID, len(apply.NodeIDs), len(apply.Stages), apply.Revision))
+	}
 	if result.CapabilityCatalog != nil {
 		for _, capability := range result.CapabilityCatalog.Items {
 			lines = append(lines, capability.Kind+" "+capability.ID+"  "+capability.Title)
@@ -269,6 +283,10 @@ func render(stdout, stderr io.Writer, result output, jsonMode bool, secrets ...s
 	}
 	if result.TaskID != "" {
 		lines = append(lines, strings.TrimSpace(result.TaskID+" "+result.Status))
+	}
+	if result.CanvasShare != nil {
+		data, _ := json.Marshal(result.CanvasShare)
+		lines = append(lines, string(data))
 	}
 	if result.Path != "" {
 		lines = append(lines, result.Path)

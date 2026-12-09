@@ -32,7 +32,8 @@ func isCanvasAgentCommand(command string) bool {
 	switch command {
 	case "canvas list", "canvas access", "canvas edit", "canvas edit-status", "canvas upload",
 		"canvas quote", "canvas generate", "canvas run-status", "canvas rename", "canvas trash", "account usage",
-		"canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes":
+		"canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes",
+		"canvas analyze":
 		return true
 	}
 	return false
@@ -110,6 +111,10 @@ func addCanvasAgentFlags(f *flag.FlagSet, o *options) {
 				return nil
 			})
 		}
+	case "canvas analyze":
+		node()
+		f.StringVar(&p.requestID, "request-id", "", "")
+		addRevisionFlag(f, o)
 	case "canvas run-status":
 		node()
 		f.StringVar(&p.runID, "run-id", "", "")
@@ -188,6 +193,10 @@ func validateCanvasAgentOptions(o *options) *failure {
 		if o.command == "canvas generate" && (p.requestID == "" || p.quoteID == "" || p.budget == nil || !validBudgetCurrency(p.currency)) {
 			return fail("usage", "Canvas generate requires --request-id UUID, --quote-id UUID, --currency CODE and --budget-units N from the approved quote.")
 		}
+	case "canvas analyze":
+		if o.node == "" || o.revision == 0 || p.requestID == "" {
+			return fail("usage", "Canvas analyze requires --node ID of a skill card, --revision N and --request-id UUID.")
+		}
 	case "canvas run-status":
 		if o.node == "" || (p.runID == "") == (p.requestID == "") {
 			return fail("usage", "Canvas run-status requires --node ID and exactly one of --run-id UUID or --request-id UUID.")
@@ -212,6 +221,8 @@ type canvasAgentPermissions struct {
 	Edit           *bool    `json:"edit"`
 	Attach         *bool    `json:"attach"`
 	Manage         bool     `json:"manage"`
+	Share          bool     `json:"share"`
+	Purge          bool     `json:"purge"`
 	RunMedia       []string `json:"run_media"`
 	OperationTypes []string `json:"operation_types"`
 }
@@ -590,6 +601,8 @@ func (c *client) canvasAgentCommand(ctx context.Context, o options) (output, *fa
 		return c.editCanvas(ctx, o, result, project+"/operations")
 	case "canvas upload":
 		return c.uploadCanvasAsset(ctx, o, result)
+	case "canvas analyze":
+		return c.analyzeCanvasSkill(ctx, o, result, project)
 	case "canvas run-status":
 		path := project + "/nodes/" + url.PathEscape(o.node) + "/runs"
 		if p.runID != "" {
@@ -771,6 +784,9 @@ func (c *client) generateCanvasNode(ctx context.Context, o options, result outpu
 	p := o.production
 	input, problem := readWorkflowSpec(o.spec, "invalid_spec")
 	if problem != nil {
+		return result, problem
+	}
+	if input, problem = normalizeCanvasNodeSpec(input); problem != nil {
 		return result, problem
 	}
 	type request struct {

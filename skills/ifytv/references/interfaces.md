@@ -15,14 +15,30 @@
 | `canvas inspect` | 无 `--out` 时是 `canvas`。带 `--out` 时从回执的 `path` 读完整快照文件，顶层另有 `bytes`。已有文件不会被覆盖。 |
 | `canvas fetch` | `project_id`、`asset_id`、`path`、`bytes`。验证服务端 SHA-256 和 MIME 对应扩展名。 |
 | `canvas list` | `canvas_projects.items[{project_id,workspace_id,title}]`、`next_cursor`。只列这台设备已获项目授权的画布。 |
-| `canvas access` | `canvas_access` 含 `contract`、`revision` 和 `permissions{read,edit,attach,manage,run_media[],operation_types[]}`。 |
+| `canvas access` | `canvas_access` 含 `contract`、`revision` 和 `permissions{read,edit,attach,manage,share,purge,run_media[],operation_types[]}`。 |
 | `canvas edit/edit-status` | `canvas_edit` 含 `operation_id`、新 `revision`、`results[{op_id,affected_ids}]`、`duplicate`。 |
 | `canvas upload` | `canvas_upload{upload_id,kind,media_type,sha256}`，顶层 `status: staged`。 |
 | `canvas rename/trash` | `canvas_project{project_id,title,revision,trashed}`。 |
+| `canvas members` | `canvas_share{visibility,can_manage,created_by,members[],available_members[]}`，成员含 `user_id,username,display_name,role,workspace_role`。 |
+| `canvas member-add/member-remove/visibility` | `canvas_share` 为新增的成员、`{user_id,removed}` 或 `{project_id,visibility}`，顶层 `status: succeeded`。 |
+| `canvas shares/share-create/share-update/share-revoke` | `canvas_share` 为 `shares[{id,project_id,allow_copy,expires_at,view_count,revoked_at,created_at}]` 或单条分享。只有 `share-create` 返回 `share_path` 和 `share_url`。 |
+| `canvas share-copy` | 顶层 `project_id`、`workspace_id`、`workspace_kind`、`project_url`。同一 `--request-id` 重发返回原副本。 |
+| `canvas purge` | `canvas_share{project_id,purged}`，顶层 `status: succeeded`。 |
+| `canvas douyin-publish/douyin-status` | `canvas_share{publish_id,project_id,status,title,visibility,allow_download,item_id?,error_message?}`，`status` 为 `publishing`、`success` 或 `failed`。 |
 | `canvas changes` | `canvas_changes{project_id,revision,changes[{revision,operation_id,author_name,undo_of?,nodes[],connections[],created_at}],next_revision,has_more}`，按修订号升序，最多 200 条。 |
 | `canvas versions` | `canvas_versions.versions[{id,project_id,name,creator_name,revision,node_count,connection_count,created_at}]`，不含快照正文。 |
 | `canvas restore` | 与 `canvas rename/trash` 相同的 `canvas_project` 回执，`revision` 为恢复后的新修订号。 |
 | `canvas comments/comment/comment-resolve` | 列表回 `canvas_comments.comments[]`，写入回 `canvas_comment{id,project_id,author_name,content,node_id?,parent_id?,resolved,created_at}`。 |
+| `canvas comment-delete` / `folder-delete` | `canvas_manage.deleted{kind,id}`。 |
+| `canvas copy` | `canvas_manage.copy{project_id,source_project_id,workspace_id,workspace_kind,title,duplicate}`，顶层 `project_id` 为副本。需「新建画布」授权。 |
+| `canvas transfer/move` | `canvas_manage.placement{project_id,workspace_id,folder_id,title,revision}`。转移需「管理」授权，移动需「编辑」授权。 |
+| `canvas pin` | `canvas_manage.pin{project_id,pinned}`，不改修订号。 |
+| `canvas folders/folder-create/folder-rename` | `canvas_manage.folders[]` 或 `canvas_manage.folder{id,workspace_id,name,created_at,updated_at}`。需「新建画布」授权，改名删除需团队管理员。 |
+| `canvas cover/template` | 与 `canvas edit` 相同的 `canvas_edit` 回执。 |
+| `canvas trash-list` | `canvas_manage.trash{items[{project_id,workspace_id,title,revision,deleted_at}],truncated}`，最多 100 条。需「管理」授权。 |
+| `canvas restore-trash` | `canvas_project` 回执，`trashed: false`。 |
+| `canvas version/version-create` | `canvas_manage.version`，字段同 `canvas versions` 单项，新建另有 `duplicate`。 |
+| `canvas history` | `canvas_manage.history{project_id,generations[{generation_id,node_id,kind,status,task_id,created_at,updated_at}],records[{id,data,updated_at}]}`，`records` 是本账号同步的生成记录原文，按更新时间倒序。 |
 | `account usage` | `account_usage.storage{tier,used_bytes,limit_bytes,daily_used,daily_limit}` 和 `audio{unlimited,daily_limit,used_today}`。 |
 | `canvas quote` | `node_quote{quote_id,kind,currency,max_units,expires_at,input_sha256}`，图片另有 `price`。 |
 | `canvas generate/run-status` | `node_run{run_id,kind,status,task_id?,asset_ids[],error_code?,billing_status?,charged_units?,duplicate}`，顶层 `status` 同步。 |
@@ -51,7 +67,7 @@ ifytv canvas fetch --project "$PROJECT" --asset "$ASSET" --out "$OUT" --authoriz
 | 层 | 怎么授予 | 缺失时的表现 |
 | --- | --- | --- |
 | 项目授权 | 用户打开回执里的 `authorization_url`（`/cli?project=…`）允许这张画布 | `cli_grant_required`，`canvas list` 里也看不到该画布 |
-| 设备范围 | 登录批准页分别勾选编辑画布、挂载素材、移入回收站、图片与配音生成（以页面文案为准），批准后不能追加 | `permissions.edit`、`attach` 或 `manage` 为 `false`、`run_media` 缺对应类型，写入返回 `forbidden` 或 `media_authorization_required` |
+| 设备范围 | 登录批准页分别勾选编辑画布、挂载素材、移入回收站、分享与成员、彻底删除、素材库、工作流、图片与配音生成（以页面文案为准），批准后不能追加 | `permissions.edit`、`attach`、`manage`、`share` 或 `purge` 为 `false`、`run_media` 缺对应类型，写入返回 `forbidden`、`canvas_share_scope_required`、`canvas_purge_scope_required` 或 `media_authorization_required` |
 
 `operation_types` 列出当前可提交的操作类型，`run_media` 列出可在单卡生成的媒体类型。设备范围不足时，说明缺的勾选项。用户同意后先 `ifytv auth logout`，再 `auth login` 并在批准页勾选，之后用新的 `authorization_id`。模型运行另核对模型范围、执行能力和报价。不要把账户能查看的其他项目或公开目录当成本次动作的授权。
 
@@ -64,7 +80,7 @@ ifytv canvas fetch --project "$PROJECT" --asset "$ASSET" --out "$OUT" --authoriz
 | `type` | 字段 |
 | --- | --- |
 | `group.create`、`group.update` | `group_id`、`parent_group_id`、`title`、`position`、`size`。更新时 `group_id` 必填。 |
-| `node.create` | `kind`（`text`、`image`、`audio`、`video`）必填。可选 `node_id`、`group_id`、`title`、`text`、`prompt`、`position`、`size`、`settings`。 |
+| `node.create` | `kind`（`text`、`image`、`audio`、`video`、`config`、`skill`）必填。可选 `node_id`、`group_id`、`title`、`text`、`prompt`、`position`、`size`、`settings`。 |
 | `node.update` | `node_id` 必填，其余同上，不能改 `kind`。`group_id:""` 表示移出分组。 |
 | `node.remove`、`group.remove` | `node_id` 或 `group_id`。仍有连线的卡和仍有成员的分组会被拒绝。 |
 | `connection.create` | `source_node_id`、`target_node_id`，可选 `connection_id`、`source_port`、`target_port`。 |
@@ -72,15 +88,19 @@ ifytv canvas fetch --project "$PROJECT" --asset "$ASSET" --out "$OUT" --authoriz
 | `asset.attach` | `node_id` 加 `upload_id` 或本项目 `asset_id` 二选一。素材类型须与卡片类型一致，挂上后是候选，卡片没有选中项时自动成为当前素材。 |
 | `asset.select` | `node_id`、`asset_id`，从该卡已有候选里选片。 |
 | `operation.undo` | `operation_id` 为之前那次编辑的请求 UUID。必须单独成批。 |
+| `project.cover` | `node_id`、可选 `item_id`：把有可用素材的图片或视频卡（或其某个候选）设为列表封面。不写 `node_id` 恢复自动封面。 |
+| `project.template` | `template:true\|false`：设为或取消团队模板。 |
 
-`text` 只用于文本卡，`prompt` 用于非分组卡。省略 `node_id` 时由站点生成，要在同一批里连线或挂素材就自己给一个稳定 ID（字母、数字、`_`、`-`、`.`、`:`，最长 128）。坐标范围 ±1000000，尺寸 1 至 10000。默认尺寸为文本 340×240、图片 472×266、音频 340×120、分组 760×480。`settings` 只接受下列键。这些键记录卡片面板上的选项，供用户在网页继续操作，不替代单卡生成的 `--model` 和输入。
+`text` 只用于文本卡，`prompt` 用于非分组卡。省略 `node_id` 时由站点生成，要在同一批里连线或挂素材就自己给一个稳定 ID（字母、数字、`_`、`-`、`.`、`:`，最长 128）。坐标范围 ±1000000，尺寸 1 至 10000。默认尺寸为文本 340×240、图片 472×266、音频 340×120、配置 340×240、分析 520×640、分组 760×480。插件卡不能由设备创建。`settings` 只接受下列键。这些键记录卡片面板上的选项，供用户在网页继续操作，不替代单卡生成的 `--model` 和输入。
 
 | 卡片 | `settings` 键 |
 | --- | --- |
-| 文本 | `model`、`textCount`、`reasoningEffort`、`fontSize` |
-| 图片 | `model`、`size`、`quality`、`count`、`background`、`generationType`、`imageStyle`、`imagePreset` |
-| 音频 | `model`、`audioVoice`、`audioCardMode`（`tts`、`design`、`clone`、`music`）、`audioFormat`（`mp3`、`wav`）、`audioSpeed`、`audioEmotion`、`audioVolume`、`audioPitch`、`audioPolyphone`、`audioInstructions`、`lyrics`、`voiceText` |
+| 文本 | `model`、`textCount`、`reasoningEffort`、`fontSize`、`scriptCard`（`{"mode":"script"|"video"|"character","shotCount":1-100,"shotNodeIds":[...]}`，`script_card` 同义） |
+| 图片 | `model`、`size`、`quality`、`count`、`background`、`generationType`、`imageStyle`、`imagePreset`、`panorama`（布尔） |
+| 音频 | `model`、`audioVoice`、`audioCardMode`（`tts`、`design`、`clone`、`music`）、`audioFormat`（`mp3`、`wav`）、`audioSpeed`、`audioEmotion`、`audioVolume`、`audioPitch`、`audioPolyphone`、`audioInstructions`、`lyrics`、`voiceText`、`playbackRate`（`0.5`、`0.75`、`1`、`1.25`、`1.5`、`2`，`playback_rate` 同义） |
 | 视频 | `model`、`size`、`vquality`、`seconds`、`videoCardMode`、`cliVideoMode`、`generateAudio`、`watermark`、`faceCheck` |
+| 配置 | `model`、`size`、`quality`、`count`、`generationMode`（`text`、`image`、`video`、`audio`）、`composerContent` |
+| 分析 | `model` |
 
 ```json
 {"operations":[
@@ -95,14 +115,16 @@ ifytv canvas fetch --project "$PROJECT" --asset "$ASSET" --out "$OUT" --authoriz
 
 | 卡片 | `INPUT` 字段 |
 | --- | --- |
-| 图片 | `prompt`、`ratio`，可选 `image_size`（如 `1K`、`2K`、`4K`）和 `reference_asset_ids[]`。一次一张。 |
-| 音频（配音） | `text`，可选 `emotion`。 |
+| 图片 | `prompt`、`ratio`，可选 `image_size`（如 `1K`、`2K`、`4K`）和 `reference_asset_ids[]`。可选 `size`（`"WxH"`：16 的倍数，长边 ≤3840，655360–8294400 像素，长短边比 ≤3；省略 `ratio` 时取最接近的比例）、`quality`（`low`、`medium`、`high`）、`background`（`auto`、`opaque`、`transparent`）、`mask_asset_id`（本项目 PNG，透明处重绘，至少要有一张参考图）。`size` 或 `quality` 决定计费档位（长边 ≤1024 为 1K，≤2048 为 2K，其余 4K），与 `image_size` 冲突时拒绝。`count` 只能为 `1`。 |
+| 音频（配音） | `text`，可选 `emotion`、`format`（`mp3`、`wav`）、`speed`（0.25–4）、`volume`（0–2）、`pitch`（-12 至 12 的整数半音）、`polyphone`、`instructions`。 |
 | 音频（音乐） | `mode:"music"`、`text` 为要演唱的歌词（最多 4000 字），可选 `style` 描述曲风和配器、`emotion`。仅当该音色详情 `features.music` 为 `true`。产出是按歌词演唱的 MP3，不是纯配乐。 |
 | 音频（音色生成） | `mode:"design"`、`text` 为要朗读的文本、`voice_design` 描述想要的音色（最多 4000 字）。仅当 `features.voice_design` 为 `true`。 |
 | 音频（克隆） | `mode:"clone"`、`text` 为要朗读的文本、`reference_asset_id` 为本项目的 MP3 或 WAV 素材 UUID（约 7.5 MB 以内）。仅当 `features.voice_clone` 为 `true`。 |
-| 视频 | `mode`、`prompt`、`duration`（秒）、`ratio`、`dialogue_mode`（必填），可选 `resolution`、`face_check`、`generate_audio`、`require_lip_sync`，以及 `image_asset_ids[]`、`video_asset_ids[]`、`audio_asset_ids[]`，合计最多 20 个。 |
+| 视频 | `mode`（也可写网页卡片模式 `text`、`motion`、`edit`、`extend`，分别按 `text_to_video`、`image_to_video`、`omni`、`omni` 提交）、`prompt`、`duration`（秒）、`ratio`、`dialogue_mode`（必填），可选 `resolution`、`face_check`、`generate_audio`、`require_lip_sync`，以及 `image_asset_ids[]`、`video_asset_ids[]`、`audio_asset_ids[]`，合计最多 20 个。 |
 
 视频的 `mode`、`ratio`、`resolution` 和时长范围取 `capabilities get --kind model` 返回的 `input_schema`，不取 `canvas models` 里的网页写法。`dialogue_mode` 缺失时站点直接返回 `invalid_request`，不指出缺哪个字段。
+
+超分模型用 `capabilities search --kind model --purpose upscale` 查找（默认搜索不列出）。输入只含 `video_asset_ids`（恰好一个源视频）、`resolution`（目标档位）、`duration`（源视频秒数向上取整，不超过模型上限）和 `ratio`，可选 `prompt`（默认「画质升级」），不需要 `dialogue_mode`。网页视频卡上的分辨率升档（先生成再超分）不能用单卡报价。
 
 | `dialogue_mode` | 含义 |
 | --- | --- |
@@ -118,6 +140,59 @@ ifytv canvas fetch --project "$PROJECT" --asset "$ASSET" --out "$OUT" --authoriz
 ```
 
 `canvas generate` 的 `--currency` 和 `--budget-units` 取报价的 `currency` 和用户批准的整数上限，上限不低于 `max_units`。报价与提交必须用同一 `--revision`、`--model` 和同一份输入，画布在两者之间被改动时重读快照并重新报价。`node_run.status` 为 `queued`、`submitting`、`running`、`saving` 或 `uncertain` 时续查原运行。`succeeded` 后 `asset_ids` 是落在原卡的素材。`failed` 时命令返回 `canvas_node_run_failed`，原因在顶层 `error_code`。
+
+### 本地媒体工具
+
+网页在浏览器本地完成、不调模型的卡片工具，用 `canvas tool` 在本机复现（Go 标准库 + 本机 FFmpeg/ffprobe）。裁剪、旋转、拆分、截帧、切片、分离音轨这类确定性编辑一律用它，不要提交模型生成，也不产生费用。只给 `--in` 时只读写本地文件。给 `--project` 时以 `--node` 卡片当前选中的素材（或 `--asset`）为源，`--attach new` 为每个图片/视频/音频产物建新卡放在源卡右侧并从源卡连线，`--attach replace` 把唯一产物挂到 `--node` 并选中。写入沿用 `canvas upload` 与 `canvas edit`，每批至多 64 条，`--revision` 与最新快照不符时拒绝。回执 `canvas_tool{tool,outputs[{path,kind,role,width,height,duration_ms}],cards[{node_id,asset_id,upload_id}],edits[{request_id,revision}],revision,shots?,archive?,skipped?}`。中断后用 `edits[].request_id` 查 `canvas edit-status`。
+
+```sh
+ifytv canvas tool crop --rect 0.1,0.2,0.5,0.5 --project "$PROJECT" --node "$NODE" --out crop.png --attach new --authorization-id "$AUTH" --json
+ifytv canvas tool frame --at last --in shot.mp4 --out last.png --json
+```
+
+| 工具 | 参数 | 用途 |
+| --- | --- | --- |
+| `crop` | `--rect x,y,w,h`（0–1），视频可加 `--hflip` | 图片或视频裁剪 |
+| `rotate` / `flip` | `--degrees 90\|-90\|180` / `--axis h\|v` | 旋转、翻转 |
+| `split` | `--grid 3x3` 或 `--xs 0.3,0.6 --ys 0.5`，`--out DIR` | 宫格拆分，新卡按网格排布 |
+| `resize` | `--long-edge N`（≤4096） | 放大或缩小，双三次重采样 |
+| `cutout` | `--mask MASK.png [--invert]` | 框选抠图，保留蒙版透明处（与网页笔刷蒙版一致） |
+| `annotate` | `--spec` 含 `shapes[]`：`rect`、`ellipse`、`line`、`arrow` | 标注。**不支持文字**，文字写进文本卡 |
+| `compose` | `--spec` 含 `width`、`height`、`layers[]`（图片含位置、`scale`/`w`/`h`、`opacity`，或形状） | 图层合成，不生成网页可再编辑的图层文档 |
+| `pad` | `--width --height --x --y` | 扩图前把原图放到透明画布 |
+| `merge-masked-edit` | `--edited EDIT.png --mask MASK.png` | 蒙版重绘结果只在蒙版透明处贴回原图 |
+| `frame` | `--at first\|last\|秒` | 截帧为 PNG |
+| `trim` | `--start-ms --end-ms [--mode auto\|copy\|encode]` | 视频或音频按时长裁剪，起点在关键帧时直接复制流 |
+| `extract-audio` | `--out .wav\|.mp3\|.m4a` | 分离音轨 |
+| `tail` | `[--seconds 5] --out DIR` | 续写用的尾帧 `last-frame.png` 和尾段 `tail.mp4` |
+| `slice` | `--start-ms --end-ms` | 局部重绘、动作迁移用的精确片段 |
+| `concat` | 多个 `--in` | 把生成片段拼回，统一为首段画幅、30fps、AAC |
+| `scenes` | `[--threshold 0.3] [--min-shot-ms 500] --out DIR` | 镜头切分，`shots.json` 加每镜中间帧，供 Agent 拆解分析 |
+| `stems` | `--out DIR` | 人声 `vocals.wav`、伴奏 `background.wav`，与网页同一 `pan` 滤镜，单声道直接报 `audio_not_stereo` |
+| `export` | `--project --out FILE.zip` | 导出网页可导入的 zip（`infinite-canvas` v3） |
+| `import` | `--in FILE.zip`，`--project` 或 `--run NAME [--workspace]` | 网页 zip 重建为云画布：分组、文本/图片/视频/音频卡、素材、连线。配置卡、分析卡、插件卡和指向分组的连线列入 `skipped` |
+
+### 素材库与工作流
+
+设备授权页的「素材库」和「工作流」是两项独立勾选，只读画布上也可用。公开素材、邮件分享、发布和撤回工作流另需「分享与成员」勾选，缺少时返回 `share_scope_required`，每次执行前取得用户同意。站点未开放这些接口时返回 `library_unavailable`。
+
+| 命令 | 站点接口 | 说明 |
+| --- | --- | --- |
+| `assets list [--scope mine\|shared\|team --workspace ID]` | `GET /api/v1/cli/assets` | `asset_library` 为站点原样回复 |
+| `assets upload --file F [--title] [--tag]... [--folder]` | `POST /api/v1/cli/assets` | 图片、音频、视频或 TXT，计入个人空间配额和当日上传次数，`duplicate` 表示同内容已在库 |
+| `assets update --asset ID [--title] [--tags A,B] [--folder UUID\|root]` | `PATCH .../assets/{id}` | `--visibility public` 需分享授权 |
+| `assets delete\|copy\|download` | `DELETE`、`POST .../copy`、`GET .../download` | 删除只移出素材库，画布引用保留 |
+| `assets folders\|folder-create\|folder-update\|folder-delete` | `/api/v1/cli/asset-folders` | 文件夹 |
+| `assets insert --project --asset --node --revision --request-id` | `POST .../projects/{id}/library-assets` + `asset.attach` | 需该画布挂素材权限，只能挂自己库内素材 |
+| `assets save --project --asset` | `POST .../projects/{id}/assets/{asset}/library` | 把画布素材存入素材库 |
+| `workflow list [--scope mine\|shared\|public]`、`get` | `GET /api/v1/cli/workflows` | `workflow` 为站点原样回复，含 `payload.nodes[]` 和 `connections[]` |
+| `workflow create\|update\|versions --spec F` | `POST`、`PATCH`、`POST .../versions` | `F` 为请求体 JSON，如 `{"name":"…","payload":{"nodes":[…],"connections":[…],"inputs":[]}}` |
+| `workflow delete\|fork\|favorite` | 同名接口 | fork 复制素材，最多 500 个 |
+| `workflow publish\|unpublish\|share` | 需分享授权 | `share` 不带参数列出，`--email` 添加，`--remove` 撤销 |
+| `workflow asset --asset asset_UUID --out F` | `GET /api/v1/cli/workflow-assets/{id}` | 下载卡片引用的素材 |
+| `workflow apply --workflow --project --revision --request-id [--x --y]` | `POST .../use` + 画布操作 | 见下 |
+
+`workflow apply` 在 CLI 侧把工作流卡片转成 `node.create` 和 `connection.create`，先建卡后连线，每批最多 64 条。卡片 ID 为 `wf-<请求键前12位>-<序号>`。多批之间不是原子的：中途失败时回执列出已完成批次，用同一 `--request-id` 和原 `--revision` 重发可续做。技能卡不上画布，列在 `skipped`，经过它的连线改为直连。卡片自带素材不搬运，列在 `pending_assets`。`stages` 是可并行生成的分层顺序，`dependencies` 是每张卡的上游卡。
 
 ### 公开 rc.5 的单镜入口
 

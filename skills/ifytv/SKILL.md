@@ -11,9 +11,9 @@ description: 用户要查看或接手 IFYTV 云画布，读取卡片、素材或
 
 ## 进入画布
 
-按 [鉴权与定位](references/interfaces.md#鉴权与定位) 固定原站点和设备授权。未登录时展示本次浏览器授权链接，再用同一个 ID 等待。授权页上新建画布、编辑画布、挂载素材、移入回收站、图片与配音生成是五个独立勾选项（以页面实际文案为准），只在批准的那一刻生效。任务需要改卡、挂素材或生成时，给出链接的同时请用户勾选对应项。移入回收站只在用户明确要求删除画布时才请用户勾选。用户只要求查看时停在读取。
+按 [鉴权与定位](references/interfaces.md#鉴权与定位) 固定原站点和设备授权。未登录时展示本次浏览器授权链接，再用同一个 ID 等待。授权页上新建画布、编辑画布、挂载素材、移入回收站、分享与成员、彻底删除、素材库、工作流、图片与配音生成是九个独立勾选项（以页面实际文案为准），只在批准的那一刻生效。任务需要改卡、挂素材或生成时，给出链接的同时请用户勾选对应项。移入回收站只在用户明确要求删除画布时才请用户勾选。分享与成员只在用户明确要求公开、分享、加减协作者、从分享链接复制或发布到抖音时才请用户勾选，彻底删除只在用户明确要求永久删除时才请用户勾选。用户只要求查看时停在读取。
 
-读到项目后先查 `canvas access`。`canvas_access.permissions` 的 `edit`、`attach`、`manage`、`run_media` 和 `operation_types` 是这台设备在该项目能做的全部动作，`canvas.can_edit` 只表示账号的项目编辑资格。缺少某项时完成可做的部分并说明缺的是哪个勾选项。补权限需要用户同意后 `ifytv auth logout` 再重新登录批准。用户只给了画布名称时，用 `canvas list --query` 在已授权的画布里按标题找，多个同名时请用户选。
+读到项目后先查 `canvas access`。`canvas_access.permissions` 的 `edit`、`attach`、`manage`、`share`、`purge`、`run_media` 和 `operation_types` 是这台设备在该项目能做的全部动作，`canvas.can_edit` 只表示账号的项目编辑资格。缺少某项时完成可做的部分并说明缺的是哪个勾选项。补权限需要用户同意后 `ifytv auth logout` 再重新登录批准。用户只给了画布名称时，用 `canvas list --query` 在已授权的画布里按标题找，多个同名时请用户选。
 
 ```sh
 ifytv auth status --json
@@ -33,7 +33,7 @@ ifytv canvas create --workspace "$TEAM" --run "$PROJECT_RUN" --authorization-id 
 
 ## 直接操作卡片
 
-用户要求改某张卡、补几张卡、连线、挂素材、选片或在一张卡上生成时，直接操作那几张卡，无需建整集计划。整集制作里计划没有覆盖的卡片调整也走这里。字段、操作类型和输入规格见 [卡片操作与单卡生成](references/interfaces.md#卡片操作与单卡生成)。
+用户要求改某张卡、补几张卡、连线、挂素材、选片或在一张卡上生成时，直接操作那几张卡，无需建整集计划。整集制作里计划没有覆盖的卡片调整也走这里。字段、操作类型和输入规格见 [卡片操作与单卡生成](references/interfaces.md#卡片操作与单卡生成)。网页卡片工具（重绘、扩图、多角度、视频编辑与续写、超分、技能卡分析等）的复现配方见 [网页卡片工具](references/canvas-tools.md)。
 
 ```sh
 ifytv canvas edit --project "$PROJECT" --revision "$REVISION" --spec "$OPS" --request-id "$EDIT_REQUEST" --authorization-id "$AUTH" --json
@@ -42,16 +42,42 @@ ifytv canvas upload --project "$PROJECT" --file "$FILE" --authorization-id "$AUT
 ifytv canvas quote --project "$PROJECT" --node "$NODE" --revision "$REVISION" --model "$MODEL" --spec "$INPUT" --authorization-id "$AUTH" --json
 ifytv canvas generate --project "$PROJECT" --node "$NODE" --revision "$REVISION" --model "$MODEL" --spec "$INPUT" --quote-id "$QUOTE_ID" --currency "$CURRENCY" --budget-units "$BUDGET_UNITS" --request-id "$RUN_REQUEST" --authorization-id "$AUTH" --json
 ifytv canvas run-status --project "$PROJECT" --node "$NODE" --request-id "$RUN_REQUEST" --authorization-id "$AUTH" --json
+ifytv canvas analyze --project "$PROJECT" --node "$SKILL_NODE" --revision "$REVISION" --request-id "$ANALYZE_REQUEST" --authorization-id "$AUTH" --json
 ```
 
 - **改结构。** `OPS` 是 `{"operations":[...]}`，一批最多 64 条，整批成功或整批不生效。用最新快照的 `revision`，回执里的新 `revision` 用于下一批。按快照里已有卡的 `position` 和 `size` 排位，新卡放进对应分组且不压住已有卡。只有用户要求删除时才写删除操作，仍有连线的卡和非空分组要先处理连线和成员。
 - **挂本地素材。** `canvas upload` 返回 `canvas_upload.upload_id`，再用一条 `asset.attach` 把它挂到同类型的卡上，之后从快照读正式素材 ID。暂存 ID 会过期，上传后尽快挂接。
-- **单卡生成。** 目标是已有的图片、音频或视频卡。图片和音频卡已有结果时可以在原卡再生成，新结果作为候选加入，原来选中的素材保持不变，需要换用时再发一条 `asset.select`。每次生成出一份结果，要多个候选就分次提交。先 `canvas quote`，把 `node_quote.max_units` 和币种告诉用户并取得同意，再用同一份 `INPUT` 和 `revision` 提交 `canvas generate`。报价约 5 分钟过期。之后只用 `canvas run-status` 续查原运行。
-- **画布本身。** 改标题用 `canvas rename --project "$PROJECT" --revision "$REVISION" --title "$TITLE"`。用户明确要求删除画布时用 `canvas trash --project "$PROJECT" --revision "$REVISION"`，它把画布移入回收站，用户可在网页回收站恢复，设备不能彻底删除。执行前向用户复述画布标题并取得确认。移入后这台设备读不到该画布。
+- **单卡生成。** 目标是已有的图片、音频或视频卡。图片和音频卡已有结果时可以在原卡再生成，新结果作为候选加入，原来选中的素材保持不变，需要换用时再发一条 `asset.select`。每次生成出一份结果（`count` 只能为 1），要多个候选就分次报价和提交。先 `canvas quote`，把 `node_quote.max_units` 和币种告诉用户并取得同意，再用同一份 `INPUT` 和 `revision` 提交 `canvas generate`。报价约 5 分钟过期。之后只用 `canvas run-status` 续查原运行。
+- **画布本身。** 改标题用 `canvas rename --project "$PROJECT" --revision "$REVISION" --title "$TITLE"`。用户明确要求删除画布时用 `canvas trash --project "$PROJECT" --revision "$REVISION"`，它把画布移入回收站，用户可在网页回收站恢复。执行前向用户复述画布标题并取得确认。移入后可用 `canvas restore-trash` 恢复，或经确认后彻底删除。
+- **彻底删除。** 需要「移入回收站」和「彻底删除」两个勾选项，只对已在回收站的画布有效，删除后无法恢复。每次执行前向用户复述画布标题、说明不可恢复，并取得这一次的明确同意，用户此前的同意不延用。用 `canvas trash` 回执里的 `revision` 和原标题执行 `canvas purge --project "$PROJECT" --revision "$REVISION" --confirm-title "$TITLE"`，标题必须与画布标题完全一致，不一致时站点拒绝。
+- **分享与成员。** 需要「分享与成员」勾选项。团队画布只有空间管理员和所有者能管理分享。以下每一项每次执行前都要向用户说明影响并取得这一次的明确同意：`canvas visibility --visibility public` 让空间内所有成员可见；`canvas share-create` 生成任何拿到链接的人都能打开的公开链接，`--allow-copy true` 还允许对方复制，链接只在创建时返回一次，只交给用户本人；`canvas member-add --user-id N --role editor|viewer` 会给对方发站内通知，`N` 来自 `canvas members` 的 `available_members`；`canvas douyin-publish --asset "$VIDEO" --title "$TITLE"` 用账号已绑定的抖音发布这张画布里的视频，发布前复述标题、描述、可见范围（0 公开、1 仅自己、2 好友）和是否允许下载，之后用 `canvas douyin-status --publish-id N` 查结果。返回 `douyin_not_bound` 时告诉用户需在网页登录状态下绑定抖音，不要代为绑定。改为私有、移除协作者、撤销分享（`canvas share-revoke`）和查看（`canvas members`、`canvas shares`）不扩大可见范围，按用户要求执行。`canvas share-copy --token "$LINK" --request-id "$UUID"` 把别人分享的画布复制到个人空间或 `--workspace` 指定的团队，另需「新建画布」勾选项，响应丢失时用原 UUID 重发。
+- **整理画布。** 复制用 `canvas copy --project "$PROJECT" [--workspace "$TEAM"] [--title "$TITLE"] --request-id "$COPY_REQUEST"`，副本自动授权给这台设备，素材计入目标空间额度。转到其他团队用 `canvas transfer --workspace "$TEAM" --revision "$REVISION"`，计费归属随之转移，文件夹和置顶清空，执行前取得确认。置顶用 `canvas pin --pinned true|false`，只影响自己。文件夹用 `canvas folders --workspace "$TEAM"` 列出，`canvas folder-create --workspace "$TEAM" --name "$NAME" --request-id "$FOLDER_REQUEST"` 新建，`canvas folder-rename`、`canvas folder-delete --folder-id "$FOLDER"` 改名和删除（需团队管理员，删除后其中画布回到根目录）。`canvas move --revision "$REVISION" --folder-id "$FOLDER"` 或 `--root` 移动画布。
+- **封面与模板。** `canvas cover --revision "$REVISION" --node "$NODE" [--item-id "$ITEM"] --request-id "$EDIT_REQUEST"` 把图片或视频卡设为列表封面，`--automatic` 改回自动封面。`canvas template --template true|false` 设为或取消团队模板。两者也可写进 `canvas edit` 的操作批。
+- **回收站。** `canvas trash-list [--workspace "$TEAM"]` 列出这台设备授权过、自己能恢复的已删画布，`canvas restore-trash --project "$PROJECT" --revision "$REVISION"` 恢复。
+- **版本快照与生成记录。** `canvas version-create [--name "$NAME"] --request-id "$VERSION_REQUEST"` 保存当前画布为版本，不改画布。`canvas version --version-id "$VERSION"` 读单个版本信息。`canvas history [--limit N]` 读这张画布的卡片生成占用和自己同步的生成记录。
 - **协作者改动。** 读完画布后记下 `revision`。再次操作前用 `canvas changes --after-revision "$LAST_REVISION"` 只看这之后改过的卡片和连线，回执里的 `next_revision` 作为下次的起点，`has_more` 为 `true` 时接着查。有改动时按 `nodes[]` 和 `connections[]` 重新读快照里对应的项，再决定是否提交。没有改动就不必重读整张画布。
-- **历史版本与批注。** `canvas versions` 列出保存的版本，`canvas restore --version-id "$VERSION" --revision "$REVISION"` 用已读到的修订号把画布恢复到某个版本，恢复后修订号前进。批注用 `canvas comments` 读，`canvas comment --spec "$COMMENT" --request-id "$COMMENT_REQUEST"` 写，同一条请求 UUID 重复提交返回原批注。要改状态用 `canvas comment-resolve --comment-id "$COMMENT_ID" --resolved true|false`。回复别人批注前先读原文和相关卡片，只在用户要求时改状态。恢复版本会覆盖之后的编辑，执行前向用户说明并取得确认。
+- **历史版本与批注。** `canvas versions` 列出保存的版本，`canvas restore --version-id "$VERSION" --revision "$REVISION"` 用已读到的修订号把画布恢复到某个版本，恢复后修订号前进。批注用 `canvas comments` 读，`canvas comment --spec "$COMMENT" --request-id "$COMMENT_REQUEST"` 写，同一条请求 UUID 重复提交返回原批注。要改状态用 `canvas comment-resolve --comment-id "$COMMENT_ID" --resolved true|false`。删除用 `canvas comment-delete --comment-id "$COMMENT_ID"`，只能删自己写的，团队管理员可删任何批注，回复一并删除，只在用户要求时执行。`parent_id` 必须是本画布的批注，`mentioned_user_ids` 只能是能打开这张画布的成员。回复别人批注前先读原文和相关卡片，只在用户要求时改状态。恢复版本会覆盖之后的编辑，执行前向用户说明并取得确认。
 - **额度。** 上传或配音前可用 `ifytv account usage --authorization-id "$AUTH" --json` 看个人空间用量、当日上传次数和当日免费配音次数。它不含账户余额，余额以报价和提交回执为准。
+- **素材库与工作流。** 需设备授权勾选「素材库」「工作流」，未勾选时返回 `asset_library_scope_required` 或 `workflows_scope_required`，让用户重新授权。`assets list|upload|update|delete|folders` 管理个人素材库，`assets insert --node --revision --request-id` 把库内素材挂到已有卡，`assets save` 把画布素材存入素材库。`workflow list|get|create|update|versions|fork|favorite` 管理工作流。`workflow apply --project --revision --request-id` 把工作流的卡和连线放进画布，技能卡跳过，返回 `workflow_apply.stages` 生成顺序和 `pending_assets`（用 `workflow asset` 下载后上传挂接），再按顺序逐卡报价生成。公开、发布和分享另需「分享与成员」勾选（缺少时返回 `share_scope_required`），每次执行前取得用户同意。字段见 [素材库与工作流](references/interfaces.md#素材库与工作流)。
 - **请求键。** 每次编辑和每次生成各用一个提交前已保存的新 UUID。响应丢失时先用原 UUID 查 `canvas edit-status` 或 `canvas run-status`，查不到再用原 UUID、原文件和原 `revision` 重发同一条命令。换内容必须换 UUID。
+
+## 数字人口播与灵感库
+
+用户要数字人口播（形象 + 文案或音频生成口播视频），或要浏览灵感库、对灵感视频一键替换商品或主角、把爆款复刻成画布模板时使用。这两项与网页同账号、同计费，按媒体生成收费，需要授权页的「图片与配音生成」勾选项。灵感库浏览只需有效设备。命令、字段和限制见 [数字人与灵感库](references/digital-human.md)。
+
+```sh
+ifytv dh avatars --authorization-id "$AUTH" --json
+ifytv dh estimate --spec "$DH_SPEC" --authorization-id "$AUTH" --json
+ifytv dh create --spec "$DH_SPEC" --quote-id "$QUOTE_ID" --currency "$CURRENCY" --budget-units "$BUDGET_UNITS" --request-id "$DH_REQUEST" --authorization-id "$AUTH" --json
+ifytv dh status --task "$TASK" --authorization-id "$AUTH" --json
+ifytv inspiration videos --query "$KEYWORD" --authorization-id "$AUTH" --json
+ifytv inspiration remix --id "$VIDEO_ID" --project "$PROJECT" --revision "$REVISION" --request-id "$REMIX_REQUEST" --authorization-id "$AUTH" --json
+```
+
+- **先报价再建单。** `dh estimate` 和 `inspiration swap-estimate` 返回 `paid_media.quote`。把 `max_units` 和币种（`USD_1E8`，即 1e-8 美元）换算成金额告诉用户，取得明确同意后才用同一份规格提交 `dh create` 或 `inspiration swap`。报价 15 分钟过期，价格上涨或输入改动会被拒绝，重新报价并再次征得同意。没有用户同意不得建单。
+- **续查。** 建单回执里的 `task_id` 用 `dh status` 或 `inspiration swap-status` 续查。回执丢失时用原 `--request-id` 和原规格重发同一条命令，或不带 `--task` 列出最近任务。排队中的数字人任务可 `dh cancel`，已开始的不能取消。
+- **取回与上画布。** 完成后 `download` 取 MP4。要放到画布用 `dh attach` 或 `inspiration attach`，需要该项目的挂载素材权限，新建卡还需要编辑权限。成片同时自动存入用户的个人素材库。
+- **复刻到画布。** `inspiration remix` 在指定画布建出说明卡、替换设定卡、每段原画面、脚本和视频卡并连线，不产生费用。之后按 [直接操作卡片](#直接操作卡片) 逐段报价生成。
 
 ## 1. 写剧本与拆分集数
 

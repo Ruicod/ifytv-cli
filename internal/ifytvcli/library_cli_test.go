@@ -1,0 +1,192 @@
+package ifytvcli
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const workflowTestID = "wf_abc-1"
+
+func TestAssetsCommandsUseDeviceLibraryRoutes(t *testing.T) {
+	dir := t.TempDir()
+	image := filepath.Join(dir, "hero.png")
+	if err := os.WriteFile(image, []byte("\x89PNG\r\n\x1a\nfake"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var seen []string
+	pin := cloudEpisodeTestSite(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/v1/cli/assets":
+			if r.URL.Query().Get("scope") != "mine" || r.URL.Query().Get("limit") != "60" {
+				t.Errorf("list query %q", r.URL.RawQuery)
+			}
+			jsonReply(w, 200, `{"assets":[],"total":0}`)
+		case r.Method == "POST" && r.URL.Path == "/api/v1/cli/assets":
+			body, _ := io.ReadAll(r.Body)
+			q := r.URL.Query()
+			if r.Header.Get("Content-Type") != "image/png" || !strings.HasPrefix(string(body), "\x89PNG") ||
+				q.Get("title") != "封面" || strings.Join(q["tag"], ",") != "a,b" {
+				t.Errorf("upload %q %q", r.Header.Get("Content-Type"), r.URL.RawQuery)
+			}
+			jsonReply(w, 201, `{"id":"`+assetID+`","kind":"image"}`)
+		case r.Method == "PATCH" && r.URL.Path == "/api/v1/cli/assets/"+assetID:
+			var patch map[string]any
+			if json.NewDecoder(r.Body).Decode(&patch) != nil || patch["title"] != "新" || patch["folder_id"] != "" {
+				t.Errorf("patch %v", patch)
+			}
+			jsonReply(w, 200, `{"id":"`+assetID+`"}`)
+		case r.Method == "GET" && r.URL.Path == "/api/v1/cli/assets/"+assetID+"/download":
+			w.Header().Set("Content-Length", "5")
+			io.WriteString(w, "bytes")
+		case r.Method == "POST" && r.URL.Path == "/api/v1/cli/projects/"+projectID+"/library-assets":
+			jsonReply(w, 200, `{"project_id":"`+projectID+`","asset_id":"`+assetID+`","kind":"image"}`)
+		case r.Method == "POST" && r.URL.Path == "/api/v1/cli/projects/"+projectID+"/operations":
+			var batch struct {
+				Contract         string           `json:"contract"`
+				ExpectedRevision uint64           `json:"expected_revision"`
+				Operations       []map[string]any `json:"operations"`
+			}
+			if json.NewDecoder(r.Body).Decode(&batch) != nil || batch.ExpectedRevision != 7 || len(batch.Operations) != 1 ||
+				batch.Operations[0]["type"] != "asset.attach" || batch.Operations[0]["asset_id"] != assetID ||
+				r.Header.Get("Idempotency-Key") != cloudEpisodeRequest {
+				t.Errorf("attach batch %+v", batch)
+			}
+			jsonReply(w, 200, `{"project_id":"`+projectID+`","operation_id":"`+cloudEpisodeRequest+`","revision":8,"results":[{"op_id":"attach","affected_ids":["hero"]}],"duplicate":false}`)
+		case r.Method == "GET" && r.URL.Path == "/api/v1/cli/asset-folders":
+			jsonReply(w, 403, `{"error":{"code":"asset_library_scope_required","message":"x"}}`)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(404)
+		}
+	})
+	ctx := context.Background()
+	out := invoke(ctx, "assets", "list", "--authorization-id", pin, "--json").result(t, true)
+	if _, ok := out["asset_library"].(map[string]any); !ok {
+		t.Fatalf("list output %v", out)
+	}
+	out = invoke(ctx, "assets", "upload", "--file", image, "--title", "封面", "--tag", "a", "--tag", "b", "--authorization-id", pin, "--json").result(t, true)
+	if out["duplicate"] != false {
+		t.Fatalf("upload output %v", out)
+	}
+	invoke(ctx, "assets", "update", "--asset", assetID, "--title", "新", "--folder", "root", "--authorization-id", pin, "--json").result(t, true)
+	dest := filepath.Join(dir, "out.png")
+	out = invoke(ctx, "assets", "download", "--asset", assetID, "--out", dest, "--authorization-id", pin, "--json").result(t, true)
+	if data, _ := os.ReadFile(dest); string(data) != "bytes" || out["bytes"] != float64(5) {
+		t.Fatalf("download %v %q", out, data)
+	}
+	out = invoke(ctx, "assets", "insert", "--project", projectID, "--asset", assetID, "--node", "hero", "--revision", "7",
+		"--request-id", cloudEpisodeRequest, "--authorization-id", pin, "--json").result(t, true)
+	if edit, _ := out["canvas_edit"].(map[string]any); edit["revision"] != float64(8) {
+		t.Fatalf("insert %v", out)
+	}
+	out = invoke(ctx, "assets", "folders", "--authorization-id", pin, "--json").result(t, false)
+	expectError(t, out, "asset_library_scope_required")
+	if msg := out["error"].(map[string]any)["message"].(string); !strings.Contains(msg, "asset library") {
+		t.Fatalf("scope hint %q", msg)
+	}
+}
+
+func TestAssetsCommandsValidateLocally(t *testing.T) {
+	ctx := context.Background()
+	for _, args := range [][]string{
+		{"assets", "list", "--scope", "team"},
+		{"assets", "update", "--asset", assetID},
+		{"assets", "update", "--asset", "nope", "--title", "x"},
+		{"assets", "insert", "--project", projectID, "--asset", assetID, "--node", "hero"},
+		{"assets", "folder-update", "--folder", "root", "--name", "x"},
+		{"workflow", "get", "--workflow", "bad.id"},
+		{"workflow", "apply", "--workflow", workflowTestID, "--project", projectID},
+		{"workflow", "share", "--workflow", workflowTestID, "--email", "a@example.test", "--remove", assetID},
+		{"workflow", "asset", "--asset", assetID, "--out", "x"},
+	} {
+		args = append(args, "--authorization-id", strings.Repeat("a", 64), "--json")
+		expectError(t, invoke(ctx, args...).result(t, false), "usage")
+	}
+}
+
+func TestWorkflowApplyPlacesCardsAndReturnsPlan(t *testing.T) {
+	// 70 text cards chained through a skill card force two operation batches.
+	nodes := []map[string]any{{"kind": "text", "title": "脚本", "prompt": "写", "model": "m1"},
+		{"kind": "skill", "title": "技能"},
+		{"kind": "image", "title": "分镜", "prompt": "画", "assets": map[string]any{"ref": "/api/v1/workflows/assets/asset_" + assetID}}}
+	connections := []map[string]int{{"from": 0, "to": 1}, {"from": 1, "to": 2}}
+	for i := 3; i < 70; i++ {
+		nodes = append(nodes, map[string]any{"kind": "text", "title": "t"})
+	}
+	payload, _ := json.Marshal(map[string]any{"id": workflowTestID, "current_version": 3, "payload": map[string]any{"nodes": nodes, "connections": connections, "inputs": []any{}}})
+	var mu sync.Mutex
+	var keys []string
+	var revisions []uint64
+	pin := cloudEpisodeTestSite(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/api/v1/cli/workflows/"+workflowTestID+"/use":
+			jsonReply(w, 200, string(payload))
+		case r.Method == "POST" && r.URL.Path == "/api/v1/cli/projects/"+projectID+"/operations":
+			var batch struct {
+				ExpectedRevision uint64           `json:"expected_revision"`
+				Operations       []map[string]any `json:"operations"`
+			}
+			if json.NewDecoder(r.Body).Decode(&batch) != nil || len(batch.Operations) > 64 {
+				t.Errorf("batch too large or invalid")
+			}
+			key := r.Header.Get("Idempotency-Key")
+			mu.Lock()
+			keys, revisions = append(keys, key), append(revisions, batch.ExpectedRevision)
+			mu.Unlock()
+			results := make([]map[string]any, len(batch.Operations))
+			for i, op := range batch.Operations {
+				if op["type"] == "node.create" && op["kind"] == "skill" {
+					t.Error("skill card placed on canvas")
+				}
+				results[i] = map[string]any{"op_id": op["op_id"], "affected_ids": []string{}}
+			}
+			reply, _ := json.Marshal(map[string]any{"project_id": projectID, "operation_id": key, "revision": batch.ExpectedRevision + 1, "results": results})
+			jsonReply(w, 200, string(reply))
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(404)
+		}
+	})
+	out := invoke(context.Background(), "workflow", "apply", "--workflow", workflowTestID, "--project", projectID, "--revision", "10",
+		"--request-id", cloudEpisodeRequest, "--authorization-id", pin, "--json").result(t, true)
+	if len(keys) != 2 || keys[0] != cloudEpisodeRequest || !validUUID(keys[1]) || keys[1] == keys[0] || revisions[0] != 10 || revisions[1] != 11 {
+		t.Fatalf("batches keys=%v revisions=%v", keys, revisions)
+	}
+	apply := out["workflow_apply"].(map[string]any)
+	if apply["revision"] != float64(12) || len(apply["node_ids"].([]any)) != 69 || len(apply["skipped"].([]any)) != 1 {
+		t.Fatalf("apply %v", apply)
+	}
+	stages := apply["stages"].([]any)
+	if len(stages) != 2 || len(stages[1].([]any)) != 1 {
+		t.Fatalf("stages %v", stages)
+	}
+	pending := apply["pending_assets"].([]any)
+	if len(pending) != 1 || pending[0].(map[string]any)["asset_id"] != "asset_"+assetID {
+		t.Fatalf("pending %v", pending)
+	}
+	if chunkKey(cloudEpisodeRequest, 1) != keys[1] {
+		t.Fatal("chunk key must be deterministic for retries")
+	}
+}
+
+func TestWorkflowShareScopeMessage(t *testing.T) {
+	pin := cloudEpisodeTestSite(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/cli/workflows/"+workflowTestID+"/publish" {
+			t.Errorf("unexpected %s", r.URL.Path)
+		}
+		jsonReply(w, 403, `{"error":{"code":"share_scope_required","message":"x"}}`)
+	})
+	out := invoke(context.Background(), "workflow", "publish", "--workflow", workflowTestID, "--authorization-id", pin, "--json").result(t, false)
+	expectError(t, out, "share_scope_required")
+}

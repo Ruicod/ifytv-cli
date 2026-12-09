@@ -141,10 +141,21 @@ CLI 默认连接 IFYTV 官网。连接测试或自建站点时，将 `IFYTV_BASE
 | 查这台设备在一张画布上能编辑、挂素材和生成什么（开发版） | `ifytv canvas access --project <项目UUID> --authorization-id <本次ID> --json` |
 | 批量建卡、改卡、连线、挂素材和选片（开发版） | `ifytv canvas edit --project <项目UUID> --revision <版本> --spec ./ops.json --request-id <UUID> --authorization-id <本次ID> --json` |
 | 改画布标题 / 移入回收站（开发版） | `ifytv canvas rename …` / `ifytv canvas trash …` |
+| 彻底删除回收站里的画布（开发版，需「彻底删除」授权） | `ifytv canvas purge --project <项目UUID> --revision <版本> --confirm-title <画布标题> --authorization-id <本次ID> --json` |
+| 公开或私有 / 协作者 / 分享链接（开发版，需「分享与成员」授权） | `ifytv canvas visibility …` / `ifytv canvas members …`、`member-add …`、`member-remove …` / `ifytv canvas shares …`、`share-create …`、`share-update …`、`share-revoke …` |
+| 从分享链接复制画布（开发版） | `ifytv canvas share-copy --token <分享链接> --request-id <UUID> --authorization-id <本次ID> --json` |
+| 把画布视频发布到已绑定的抖音（开发版） | `ifytv canvas douyin-publish --project <项目UUID> --asset <视频素材UUID> --title <标题> --authorization-id <本次ID> --json`，再用 `ifytv canvas douyin-status …` 查结果 |
 | 只看协作者在上次读取之后改了什么（开发版） | `ifytv canvas changes --project <项目UUID> --after-revision <版本> --authorization-id <本次ID> --json` |
 | 列出并恢复画布历史版本 / 读批注（开发版） | `ifytv canvas versions …` / `ifytv canvas restore …` / `ifytv canvas comments …` |
+| 复制画布 / 转到其他团队 / 置顶（开发版） | `ifytv canvas copy …` / `ifytv canvas transfer …` / `ifytv canvas pin …` |
+| 文件夹列表、新建、改名、删除与移动画布（开发版） | `ifytv canvas folders …` / `ifytv canvas folder-create …` / `ifytv canvas folder-rename …` / `ifytv canvas folder-delete …` / `ifytv canvas move …` |
+| 设封面 / 设为团队模板（开发版） | `ifytv canvas cover …` / `ifytv canvas template …` |
+| 回收站列表与恢复（开发版） | `ifytv canvas trash-list …` / `ifytv canvas restore-trash …` |
+| 新建版本快照 / 读单个版本 / 删除批注 / 生成记录（开发版） | `ifytv canvas version-create …` / `ifytv canvas version …` / `ifytv canvas comment-delete …` / `ifytv canvas history …` |
 | 查个人空间和当日免费配音用量（开发版） | `ifytv account usage --authorization-id <本次ID> --json` |
 | 在一张已有卡上报价并生成（开发版） | `ifytv canvas quote …`，用户同意后 `ifytv canvas generate …` |
+| 数字人口播：选形象、报价、生成、取回或挂到画布（开发版） | `ifytv dh avatars …` / `ifytv dh estimate …`，用户同意后 `ifytv dh create …` / `ifytv dh status …` / `ifytv dh download …` / `ifytv dh attach …` |
+| 浏览灵感库、一键替换、复刻成画布模板（开发版） | `ifytv inspiration videos …` / `ifytv inspiration swap-estimate …`，用户同意后 `ifytv inspiration swap …` / `ifytv inspiration remix …` |
 | 把已有任务导入画布 | `ifytv canvas import --project <项目UUID> --task <任务UUID> --json` |
 
 只要本地 MP4 时，先运行 `ifytv video create --help`。帮助里列出 `--no-canvas`，就用 `ifytv video create --no-canvas --spec ./shot.json --run local-07 --json`，即使版本号显示 rc.5 也一样。仅当已确认使用旧版 `v0.2.0-rc.5` 且帮助正常显示、没有该参数时，才用 `ifytv video create --spec ./shot.json --run local-07 --json`。出片后按同一运行名下载。
@@ -179,6 +190,10 @@ ifytv episode resume --project "$PROJECT" --run-id "$RUN_ID" --revision "$REVISI
 同一画布内的不同集可以复用角色、场景和道具。`library list` 查询项目母版，`library save` 登记采用的版本，`library attach` 挂载指定版本。已出片的镜头用 `episode review` 取得逐句结果，再用 `episode revise` 更新指定镜头。云端命令依赖对应站点接口。[资产与返修命令](skills/ifytv/references/production.md)
 
 本地 `episode export` 支持裁剪片段、保留原声、叠加音乐或音效和烧录对白字幕，最多 128 镜、20 分钟。`episode audit` 验证成片完整解码和实际长度，可选用本地模型做逐句转录。角色、音色和口型按独立观察核对，缺少证据的检查项标为未验证。[时间线规格与验收](skills/ifytv/references/production.md#本地可修订时间线)
+
+### 素材库与工作流（开发版）
+
+设备授权勾选「素材库」后可用 `ifytv assets list|upload|update|delete|copy|download|folders|insert|save` 管理个人素材库并挂到画布卡片。勾选「工作流」后可用 `ifytv workflow list|get|create|update|versions|fork|favorite|apply`，`apply` 把工作流的卡和连线放进画布并返回生成顺序。公开、发布和分享需另行授权。现有 `library` 命令仍是整集的角色、场景和道具母版。[命令与字段](skills/ifytv/references/interfaces.md#素材库与工作流)
 
 需要原生 MCP 工具的 Agent 可将 `ifytv mcp` 配置为 stdio 服务。它提供能力目录、画布列表与权限、画布快照、整集状态、报价和本地计划 JSON 预检。云工具沿用 CLI 的站点与设备授权 ID，建单与修改继续使用 CLI 工作流。[MCP 工具范围](docs/cli-orchestration-api.md#p2-宿主入口)
 

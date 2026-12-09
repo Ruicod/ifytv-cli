@@ -36,24 +36,34 @@ func (c *client) download(ctx context.Context, result output, destination string
 		return result, problem
 	}
 	defer resp.Body.Close()
+	path, n, problem := saveMP4Response(ctx, resp, path)
+	if problem != nil {
+		return result, problem
+	}
+	result.Path, result.Bytes = path, n
+	return result, nil
+}
+
+// saveMP4Response validates a complete MP4 body and publishes it at path without overwriting.
+func saveMP4Response(ctx context.Context, resp *http.Response, path string) (string, int64, *failure) {
 	size := resp.ContentLength
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Range") != "" || size < 1 || size > maxDownloadBytes {
-		return result, fail("invalid_download", "The site did not provide a complete video with a valid Content-Length.")
+		return "", 0, fail("invalid_download", "The site did not provide a complete video with a valid Content-Length.")
 	}
 	typ, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	switch typ {
 	case "video/mp4", "application/mp4", "application/octet-stream", "binary/octet-stream", "":
 	default:
-		return result, fail("invalid_download", "The download response is not an MP4 video.")
+		return "", 0, fail("invalid_download", "The download response is not an MP4 video.")
 	}
 	reader := bufio.NewReader(resp.Body)
 	prefix, err := reader.Peek(8)
 	if err != nil || !mp4StartBox(string(prefix[4:8])) {
-		return result, fail("invalid_download", "The response is incomplete or missing its MP4 file header.")
+		return "", 0, fail("invalid_download", "The response is incomplete or missing its MP4 file header.")
 	}
 	temp, err := os.CreateTemp(filepath.Dir(path), ".ifytv-download-*")
 	if err != nil {
-		return result, fail("output_unwritable", "Cannot create a temporary file in the output directory.")
+		return "", 0, fail("output_unwritable", "Cannot create a temporary file in the output directory.")
 	}
 	defer os.Remove(temp.Name())
 	n, err := io.Copy(temp, io.LimitReader(reader, size+1))
@@ -63,22 +73,21 @@ func (c *client) download(ctx context.Context, result output, destination string
 	}
 	closeErr := temp.Close()
 	if ctx.Err() != nil {
-		return result, contextFailure(ctx)
+		return "", 0, contextFailure(ctx)
 	}
 	if err != nil || n != size || closeErr != nil {
-		return result, fail("download_incomplete", "Could not save the complete video. Check the connection and available disk space.")
+		return "", 0, fail("download_incomplete", "Could not save the complete video. Check the connection and available disk space.")
 	}
 	if !valid {
-		return result, fail("invalid_download", "The downloaded MP4 is incomplete or has no valid video samples. Retry the download.")
+		return "", 0, fail("invalid_download", "The downloaded MP4 is incomplete or has no valid video samples. Retry the download.")
 	}
 	if err := fileops.Publish(temp.Name(), path, false); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return result, outputExists()
+			return "", 0, outputExists()
 		}
-		return result, fail("output_unwritable", "Cannot publish the completed file in the output directory.")
+		return "", 0, fail("output_unwritable", "Cannot publish the completed file in the output directory.")
 	}
-	result.Path, result.Bytes = path, n
-	return result, nil
+	return path, n, nil
 }
 
 func outputExists() *failure {

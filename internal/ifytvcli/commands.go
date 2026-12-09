@@ -21,7 +21,7 @@ import (
 const help = `ifytv install [--agent auto|codex|claude-code|cursor|gemini-cli|github-copilot|opencode|windsurf|kiro-cli|openclaw|both] [--json]
 ifytv models [--json]
 ifytv canvas models [--json]
-ifytv capabilities search [--kind model|node|template|voice] [--query TEXT] [--accepts TYPE] [--produces TYPE] [--cursor CURSOR] [--limit N] --authorization-id ID [--json]
+ifytv capabilities search [--kind model|node|template|voice] [--query TEXT] [--accepts TYPE] [--produces TYPE] [--purpose upscale] [--cursor CURSOR] [--limit N] --authorization-id ID [--json]
 ifytv capabilities get --kind model|node|template|voice --id ID --authorization-id ID [--json]
 ifytv auth login [--json]
 ifytv auth wait [--authorization-id ID] [--timeout DURATION] [--json]
@@ -39,6 +39,7 @@ ifytv canvas upload --project UUID|URL --file FILE --authorization-id ID [--json
 ifytv canvas quote --project UUID|URL --node ID --revision N --model ID --spec FILE --authorization-id ID [--json]
 ifytv canvas generate --project UUID|URL --node ID --revision N --model ID --spec FILE --quote-id UUID --currency CODE --budget-units N --request-id UUID --authorization-id ID [--json]
 ifytv canvas run-status --project UUID|URL --node ID (--run-id UUID | --request-id UUID) --authorization-id ID [--json]
+ifytv canvas analyze --project UUID|URL --node SKILL_CARD_ID --revision N --request-id UUID --authorization-id ID [--json]
 ifytv canvas rename --project UUID|URL --revision N --title TEXT --authorization-id ID [--json]
 ifytv canvas trash --project UUID|URL --revision N --authorization-id ID [--json]
 ifytv canvas versions --project UUID|URL --authorization-id ID [--json]
@@ -47,7 +48,36 @@ ifytv canvas restore --project UUID|URL --version-id UUID --revision N --authori
 ifytv canvas comments --project UUID|URL --authorization-id ID [--json]
 ifytv canvas comment --project UUID|URL --spec FILE --request-id UUID --authorization-id ID [--json]
 ifytv canvas comment-resolve --project UUID|URL --comment-id UUID --resolved true|false --authorization-id ID [--json]
+ifytv canvas tool NAME (--in FILE | --project UUID|URL --node ID --authorization-id ID) --out PATH [--attach new|replace] [--json]   (see ifytv canvas tool --help)
+ifytv canvas comment-delete --project UUID|URL --comment-id UUID --authorization-id ID [--json]
+ifytv canvas copy --project UUID|URL [--workspace UUID] [--title TEXT] --request-id UUID --authorization-id ID [--json]
+ifytv canvas transfer --project UUID|URL --workspace UUID --revision N --authorization-id ID [--json]
+ifytv canvas pin --project UUID|URL --pinned true|false --authorization-id ID [--json]
+ifytv canvas move --project UUID|URL --revision N (--folder-id UUID | --root) --authorization-id ID [--json]
+ifytv canvas folders --workspace UUID --authorization-id ID [--json]
+ifytv canvas folder-create --workspace UUID --name TEXT --request-id UUID --authorization-id ID [--json]
+ifytv canvas folder-rename --folder-id UUID --name TEXT --authorization-id ID [--json]
+ifytv canvas folder-delete --folder-id UUID --authorization-id ID [--json]
+ifytv canvas cover --project UUID|URL --revision N (--node ID [--item-id ID] | --automatic) --request-id UUID --authorization-id ID [--json]
+ifytv canvas template --project UUID|URL --revision N --template true|false --request-id UUID --authorization-id ID [--json]
+ifytv canvas trash-list [--workspace UUID] --authorization-id ID [--json]
+ifytv canvas restore-trash --project UUID|URL --revision N --authorization-id ID [--json]
+ifytv canvas version --project UUID|URL --version-id UUID --authorization-id ID [--json]
+ifytv canvas version-create --project UUID|URL [--name TEXT] --request-id UUID --authorization-id ID [--json]
+ifytv canvas history --project UUID|URL [--limit N] --authorization-id ID [--json]
 ifytv account usage --authorization-id ID [--json]
+ifytv canvas members --project UUID|URL --authorization-id ID [--json]
+ifytv canvas member-add --project UUID|URL --user-id N --role editor|viewer --authorization-id ID [--json]
+ifytv canvas member-remove --project UUID|URL --user-id N --authorization-id ID [--json]
+ifytv canvas visibility --project UUID|URL --visibility public|private --authorization-id ID [--json]
+ifytv canvas shares --project UUID|URL --authorization-id ID [--json]
+ifytv canvas share-create --project UUID|URL --allow-copy true|false --expires-days 0|7|30 --authorization-id ID [--json]
+ifytv canvas share-update --project UUID|URL --share-id UUID [--allow-copy true|false] [--expires-days 0|7|30] --authorization-id ID [--json]
+ifytv canvas share-revoke --project UUID|URL --share-id UUID --authorization-id ID [--json]
+ifytv canvas share-copy --token TOKEN|LINK --request-id UUID [--workspace personal|TEAM_UUID] [--title TEXT] --authorization-id ID [--json]
+ifytv canvas purge --project UUID|URL --revision N --confirm-title TITLE --authorization-id ID [--json]
+ifytv canvas douyin-publish --project UUID|URL --asset UUID --title TEXT [--desc TEXT] [--visibility 0|1|2] [--allow-download true|false] --authorization-id ID [--json]
+ifytv canvas douyin-status --project UUID|URL --publish-id N --authorization-id ID [--json]
 ifytv video create --spec FILE --run NAME [--project UUID|URL|auto] [--workspace personal|TEAM_UUID] [--no-canvas] [--json]
 ifytv video create --spec FILE --run NAME --project UUID|URL --revision N [--node ID] --authorization-id ID [--json]
 ifytv video status (--run NAME | --task UUID) [--json]
@@ -73,6 +103,42 @@ ifytv media publish --project UUID|URL --run NAME --file MP4 --authorization-id 
 ifytv library list --project UUID|URL [--kind character|location|prop] [--query TEXT] [--cursor CURSOR] --authorization-id ID [--json]
 ifytv library save --project UUID|URL --spec FILE --request-id UUID --authorization-id ID [--json]
 ifytv library attach --project UUID|URL --entity ID --version N --request-id UUID --authorization-id ID [--json]
+ifytv dh avatars [--mine] --authorization-id ID [--json]
+ifytv dh avatar-create --name TEXT --image FILE [--voice ID] --authorization-id ID [--json]
+ifytv dh audio --file FILE --authorization-id ID [--json]
+ifytv dh estimate --spec FILE --authorization-id ID [--json]
+ifytv dh create --spec FILE --quote-id ID --currency CODE --budget-units N --request-id UUID --authorization-id ID [--json]
+ifytv dh status [--task UUID] --authorization-id ID [--json]
+ifytv dh cancel --task UUID --authorization-id ID [--json]
+ifytv dh download --task UUID --out FILE --authorization-id ID [--json]
+ifytv dh attach --task UUID --project UUID|URL --revision N [--node ID] --request-id UUID --authorization-id ID [--json]
+ifytv inspiration tags --authorization-id ID [--json]
+ifytv inspiration videos [--id N] [--query TEXT] [--ad TYPE] [--duration short|medium|long] [--sort KEY] [--tag N] [--offset N] --authorization-id ID [--json]
+ifytv inspiration swap-estimate --spec FILE --authorization-id ID [--json]
+ifytv inspiration swap --spec FILE --quote-id ID --currency CODE --budget-units N --request-id UUID --authorization-id ID [--json]
+ifytv inspiration swap-status [--task UUID] --authorization-id ID [--json]
+ifytv inspiration download --task UUID --out FILE --authorization-id ID [--json]
+ifytv inspiration attach --task UUID --project UUID|URL --revision N [--node ID] --request-id UUID --authorization-id ID [--json]
+ifytv inspiration remix --id N --project UUID|URL --revision N --request-id UUID --authorization-id ID [--json]
+ifytv assets list [--scope mine|shared|team] [--workspace TEAM_UUID] [--offset N] [--limit N] --authorization-id ID [--json]
+ifytv assets upload --file FILE [--title TEXT] [--tag TAG]... [--folder UUID] --authorization-id ID [--json]
+ifytv assets update --asset UUID [--title TEXT] [--tags A,B] [--folder UUID|root] [--visibility private|public] --authorization-id ID [--json]
+ifytv assets delete|copy --asset UUID --authorization-id ID [--json]
+ifytv assets download --asset UUID --out FILE --authorization-id ID [--json]
+ifytv assets folders --authorization-id ID [--json]
+ifytv assets folder-create --name TEXT [--parent UUID] --authorization-id ID [--json]
+ifytv assets folder-update --folder UUID [--name TEXT] [--parent UUID|root] --authorization-id ID [--json]
+ifytv assets folder-delete --folder UUID --authorization-id ID [--json]
+ifytv assets insert --project UUID|URL --asset UUID --node ID --revision N --request-id UUID --authorization-id ID [--json]
+ifytv assets save --project UUID|URL --asset UUID [--title TEXT] [--tag TAG]... [--folder UUID] --authorization-id ID [--json]
+ifytv workflow list [--scope mine|shared|public] [--query TEXT] [--limit N] --authorization-id ID [--json]
+ifytv workflow get|delete|fork|publish|unpublish --workflow ID --authorization-id ID [--json]
+ifytv workflow create --spec FILE --authorization-id ID [--json]
+ifytv workflow update|versions --workflow ID --spec FILE --authorization-id ID [--json]
+ifytv workflow favorite --workflow ID [--favorite true|false] --authorization-id ID [--json]
+ifytv workflow share --workflow ID [--email ADDRESS]... [--remove SHARE_UUID] --authorization-id ID [--json]
+ifytv workflow asset --asset asset_UUID --out FILE --authorization-id ID [--json]
+ifytv workflow apply --workflow ID --project UUID|URL --revision N --request-id UUID [--x N --y N] --authorization-id ID [--json]
 ifytv mcp
 ifytv --version
 
@@ -96,7 +162,9 @@ Use --revision from inspect to continue the same canvas. Specify --node to conti
 The canvas shows the references and prompt before generation.
 The same video card shows progress and plays the result. Repeat create with the same
 run name and inputs to resume. IFYTV_STATE_DIR overrides the private run directory.
-Episode export uses local FFmpeg and ffprobe. Media commands require site support.`
+Episode export uses local FFmpeg and ffprobe. Media commands require site support.
+Assets and workflow commands need the asset library and workflows options on the device approval.
+Workflow apply places the cards and links on a canvas and returns the order to generate them.`
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 var runNamePattern = regexp.MustCompile(`^[\pL\pN_-][\pL\pN\pM ._-]{0,127}$`)
@@ -117,6 +185,11 @@ type options struct {
 	library                                      libraryOptions
 	reviewID, renderID                           string
 	agentCanvas                                  canvasAgentOptions
+	tool                                         canvasToolOptions
+	manage                                       canvasManageOptions
+	paid                                         paidOptions
+	share                                        canvasShareOptions
+	lib                                          libraryCLIOptions
 }
 
 func projectTarget(value string) (string, *failure) {
@@ -151,11 +224,20 @@ func parseArgs(args []string) (options, *failure) {
 	o.command = args[0]
 	args = args[1:]
 	switch o.command {
-	case "video", "canvas", "auth", "media", "episode", "capabilities", "library", "account":
+	case "video", "canvas", "auth", "media", "episode", "capabilities", "library", "account", "dh", "inspiration", "assets", "workflow":
 		if len(args) > 0 {
 			o.command += " " + args[0]
 			args = args[1:]
 		}
+	}
+	if o.command == "canvas tool" {
+		return parseCanvasTool(args)
+	}
+	if isPaidMediaCommand(o.command) {
+		return parsePaidMediaArgs(o, args)
+	}
+	if isLibraryCLICommand(o.command) {
+		return parseLibraryCLIArgs(o, args)
 	}
 	f := flag.NewFlagSet("ifytv", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -164,7 +246,8 @@ func parseArgs(args []string) (options, *failure) {
 	productionRun := isProductionRunCommand(o.command)
 	projectExtension, capabilityCommand := isProjectExtension(o.command), isCapabilityCommand(o.command)
 	canvasAgent := isCanvasAgentCommand(o.command)
-	if canvasRead || productionRun || projectExtension || (canvasAgent && o.command != "canvas list" && o.command != "account usage") || o.command == "video create" || o.command == "canvas import" || o.command == "media generate" || o.command == "media fetch" || o.command == "media publish" {
+	canvasShare := isCanvasShareCommand(o.command)
+	if canvasRead || productionRun || projectExtension || (canvasAgent && o.command != "canvas list" && o.command != "account usage") || (canvasShare && o.command != "canvas share-copy") || o.command == "video create" || o.command == "canvas import" || o.command == "media generate" || o.command == "media fetch" || o.command == "media publish" {
 		f.Func("project", "", func(value string) error {
 			if projectRequested && value != o.project {
 				return errors.New("conflicting projects")
@@ -177,7 +260,8 @@ func parseArgs(args []string) (options, *failure) {
 	case "auth wait", "video create", "video status", "video wait", "video download", "canvas import", "canvas create", "canvas workspaces", "canvas inspect", "canvas fetch", "media capabilities", "media generate", "media fetch", "media publish",
 		"episode plan", "episode status", "episode quote", "episode resume", "episode validate", "episode revise", "episode review", "episode events", "episode render-status",
 		"capabilities search", "capabilities get", "library list", "library save", "library attach",
-		"canvas list", "canvas access", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status", "canvas rename", "canvas trash", "account usage", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes":
+		"canvas list", "canvas access", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status", "canvas rename", "canvas trash", "account usage", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes",
+		"canvas visibility", "canvas members", "canvas member-add", "canvas member-remove", "canvas shares", "canvas share-create", "canvas share-update", "canvas share-revoke", "canvas share-copy", "canvas purge", "canvas douyin-publish", "canvas douyin-status", "canvas analyze":
 		f.Func("authorization-id", "", func(id string) error {
 			if !validRunScope(id) || (o.authorizationID != "" && o.authorizationID != id) {
 				return errors.New("invalid authorization ID")
@@ -201,8 +285,10 @@ func parseArgs(args []string) (options, *failure) {
 		o.command = "help"
 	case "--version", "models", "canvas models", "auth login", "auth status", "auth logout", "canvas workspaces", "media capabilities", "episode check":
 	case "canvas access", "account usage":
-	case "canvas rename", "canvas trash", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes", "canvas list", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status":
+	case "canvas rename", "canvas trash", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes", "canvas list", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status", "canvas analyze":
 		addCanvasAgentFlags(f, &o)
+	case "canvas visibility", "canvas members", "canvas member-add", "canvas member-remove", "canvas shares", "canvas share-create", "canvas share-update", "canvas share-revoke", "canvas share-copy", "canvas purge", "canvas douyin-publish", "canvas douyin-status":
+		addCanvasShareFlags(f, &o)
 	case "canvas inspect", "canvas fetch":
 		f.StringVar(&o.out, "out", "", "")
 		if o.command == "canvas fetch" {
@@ -261,7 +347,10 @@ func parseArgs(args []string) (options, *failure) {
 			f.StringVar(&o.out, "out", "", "")
 		}
 	default:
-		return o, fail("usage", "Unknown command. See ifytv --help.")
+		if !isCanvasManageCommand(o.command) {
+			return o, fail("usage", "Unknown command. See ifytv --help.")
+		}
+		addCanvasManageFlags(f, &o)
 	}
 	if err := f.Parse(args); errors.Is(err, flag.ErrHelp) {
 		o.command = "help"
@@ -272,13 +361,17 @@ func parseArgs(args []string) (options, *failure) {
 	if o.run != "" && (!runNamePattern.MatchString(o.run) || strings.TrimSpace(o.run) != o.run) {
 		return o, fail("invalid_run", "Use a run name of up to 128 letters, numbers, spaces, dots, dashes or underscores.")
 	}
-	if (canvasRead || productionRun || capabilityCommand || canvasAgent || (projectExtension && o.command != "episode validate") ||
+	if (canvasRead || productionRun || capabilityCommand || canvasAgent || canvasShare || (projectExtension && o.command != "episode validate") ||
 		strings.HasPrefix(o.command, "media ")) && o.authorizationID == "" {
 		return o, fail("usage", "Supply --authorization-id ID from this browser approval.")
 	}
 	switch o.command {
-	case "canvas list", "canvas access", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status", "canvas rename", "canvas trash", "account usage", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes":
+	case "canvas list", "canvas access", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status", "canvas rename", "canvas trash", "account usage", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes", "canvas analyze":
 		if problem := validateCanvasAgentOptions(&o); problem != nil {
+			return o, problem
+		}
+	case "canvas visibility", "canvas members", "canvas member-add", "canvas member-remove", "canvas shares", "canvas share-create", "canvas share-update", "canvas share-revoke", "canvas share-copy", "canvas purge", "canvas douyin-publish", "canvas douyin-status":
+		if problem := validateCanvasShareOptions(&o); problem != nil {
 			return o, problem
 		}
 	case "canvas inspect", "canvas fetch":
@@ -380,6 +473,11 @@ func parseArgs(args []string) (options, *failure) {
 			return o, fail("usage", "Use a positive poll interval and a nonnegative timeout.")
 		}
 	}
+	if isCanvasManageCommand(o.command) {
+		if problem := validateCanvasManageOptions(&o); problem != nil {
+			return o, problem
+		}
+	}
 	o.task = strings.ToLower(o.task)
 	return o, nil
 }
@@ -404,6 +502,10 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, versi
 		switch o.command {
 		case "help":
 			result.Help = help
+		case "canvas tool help":
+			result.Help = canvasToolHelp
+		case "canvas tool local":
+			result, problem = runCanvasToolLocal(ctx, o)
 		case "--version":
 			result.Version = version
 		case "install":
@@ -506,6 +608,12 @@ func installCommand(agent string) (*install.Result, *failure) {
 
 func (c *client) execute(ctx context.Context, o options) (output, *failure) {
 	var result output
+	if isCanvasManageCommand(o.command) {
+		return c.canvasManageCommand(ctx, o)
+	}
+	if isPaidMediaCommand(o.command) {
+		return c.paidMediaCommand(ctx, o)
+	}
 	switch o.command {
 	case "models":
 		models, problem := c.models(ctx)
@@ -541,6 +649,11 @@ func (c *client) execute(ctx context.Context, o options) (output, *failure) {
 		return c.readEpisodeRender(ctx, o)
 	case "library list", "library save", "library attach":
 		return c.libraryCommand(ctx, o)
+	case "assets list", "assets upload", "assets update", "assets delete", "assets copy", "assets download", "assets folders",
+		"assets folder-create", "assets folder-update", "assets folder-delete", "assets insert", "assets save",
+		"workflow list", "workflow get", "workflow create", "workflow update", "workflow delete", "workflow versions",
+		"workflow fork", "workflow favorite", "workflow publish", "workflow unpublish", "workflow share", "workflow asset", "workflow apply":
+		return c.libraryCLICommand(ctx, o)
 	case "capabilities search":
 		page, problem := c.searchCapabilityCatalog(ctx, o, o.catalog)
 		result.CapabilityCatalog = page
@@ -549,10 +662,14 @@ func (c *client) execute(ctx context.Context, o options) (output, *failure) {
 		detail, problem := c.readCapabilityCatalog(ctx, o, o.catalog)
 		result.Capability = detail
 		return result, problem
-	case "canvas list", "canvas access", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status", "canvas rename", "canvas trash", "account usage", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes":
+	case "canvas list", "canvas access", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status", "canvas rename", "canvas trash", "account usage", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes", "canvas analyze":
 		return c.canvasAgentCommand(ctx, o)
+	case "canvas visibility", "canvas members", "canvas member-add", "canvas member-remove", "canvas shares", "canvas share-create", "canvas share-update", "canvas share-revoke", "canvas share-copy", "canvas purge", "canvas douyin-publish", "canvas douyin-status":
+		return c.canvasShareCommand(ctx, o)
 	case "canvas create":
 		return c.createCanvasForRun(ctx, o)
+	case "canvas tool":
+		return c.canvasToolCommand(ctx, o)
 	case "canvas inspect":
 		return c.inspectCanvas(ctx, o)
 	case "canvas fetch":

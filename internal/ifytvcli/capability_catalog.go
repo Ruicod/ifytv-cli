@@ -16,6 +16,7 @@ const maxCapabilityPageSize = 100
 
 type capabilityCatalogOptions struct {
 	kind, id, query, accepts, produces, cursor string
+	purpose                                    string
 	limit                                      int
 }
 
@@ -34,6 +35,8 @@ type capabilityCatalogItem struct {
 	OutputTypes []string        `json:"output_types"`
 	Available   *bool           `json:"available"`
 	BillingHint json.RawMessage `json:"billing_hint,omitempty"`
+	// Purpose is "upscale" for video upscalers, listed only with --purpose.
+	Purpose string `json:"purpose,omitempty"`
 }
 
 type capabilityCatalogDetail struct {
@@ -66,10 +69,13 @@ func (p capabilityCatalogOptions) validate() *failure {
 	}
 	if p.id != "" {
 		if p.kind == "" || !validCapabilityID(p.id) || p.query != "" || p.accepts != "" ||
-			p.produces != "" || p.cursor != "" || p.limit != 0 {
+			p.produces != "" || p.purpose != "" || p.cursor != "" || p.limit != 0 {
 			return fail("usage", "Capability detail requires a valid kind and ID, without search filters.")
 		}
 		return nil
+	}
+	if p.purpose != "" && p.purpose != "upscale" {
+		return fail("usage", "Capability purpose must be upscale.")
 	}
 	if p.limit < 0 || p.limit > maxCapabilityPageSize {
 		return fail("usage", "Capability page size must be between 1 and 100.")
@@ -88,7 +94,7 @@ func (p capabilityCatalogOptions) validate() *failure {
 func (p capabilityCatalogOptions) searchPath() string {
 	values := url.Values{}
 	for key, value := range map[string]string{
-		"kind": p.kind, "q": p.query, "accepts": p.accepts, "produces": p.produces, "cursor": p.cursor,
+		"kind": p.kind, "q": p.query, "accepts": p.accepts, "produces": p.produces, "purpose": p.purpose, "cursor": p.cursor,
 	} {
 		if value != "" {
 			values.Set(key, value)
@@ -169,7 +175,7 @@ func (page capabilityCatalogPage) valid(p capabilityCatalogOptions) bool {
 		if seen[identity] || !validCapabilityKind(item.Kind) || (p.kind != "" && item.Kind != p.kind) ||
 			!validCapabilityID(item.ID) || !validProductionText(item.Title, 512) ||
 			!validProductionCursor(item.Title) || item.Available == nil ||
-			!validCapabilityTypes(item.InputTypes) || !validCapabilityTypes(item.OutputTypes) {
+			!validCapabilityTypes(item.InputTypes) || !validCapabilityTypes(item.OutputTypes) || item.Purpose != p.purpose {
 			return false
 		}
 		seen[identity] = true

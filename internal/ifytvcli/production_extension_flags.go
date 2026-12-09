@@ -34,6 +34,7 @@ func addProductionExtensionFlags(f *flag.FlagSet, o *options) {
 			f.StringVar(&catalog.query, "query", "", "")
 			f.StringVar(&catalog.accepts, "accepts", "", "")
 			f.StringVar(&catalog.produces, "produces", "", "")
+			f.StringVar(&catalog.purpose, "purpose", "", "")
 			f.StringVar(&catalog.cursor, "cursor", "", "")
 			f.Func("limit", "", func(value string) error {
 				limit, err := strconv.Atoi(value)
