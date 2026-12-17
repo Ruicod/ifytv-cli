@@ -2,17 +2,50 @@ package ifytvcli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const workflowTestID = "wf_abc-1"
+
+func TestAssetsSameContentWaitsForLocalUpload(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("IFYTV_STATE_DIR", dir)
+	content := []byte("same-content upload concurrency test")
+	file := productionTestFile(t, filepath.Join(dir, "sample.txt"), content)
+	var requests atomic.Int32
+	c := productionTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		jsonReply(w, http.StatusCreated, `{"id":"completed-asset"}`)
+	})
+	first, problem := lockState(context.Background(), "asset-uploads", c.runScope, digest(content))
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	defer first.unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	o := options{file: file}
+	if _, problem := c.uploadLibraryAsset(ctx, o, output{}); problem == nil || problem.Code != "timeout" || requests.Load() != 0 {
+		t.Fatalf("second upload reached the server before the first finished: failure=%+v requests=%d", problem, requests.Load())
+	}
+	first.unlock()
+	if _, problem := c.uploadLibraryAsset(context.Background(), o, output{}); problem != nil || requests.Load() != 1 {
+		t.Fatalf("upload did not proceed after the lock was released: failure=%+v requests=%d", problem, requests.Load())
+	}
+}
 
 func TestAssetsCommandsUseDeviceLibraryRoutes(t *testing.T) {
 	dir := t.TempDir()
@@ -94,6 +127,64 @@ func TestAssetsCommandsUseDeviceLibraryRoutes(t *testing.T) {
 	expectError(t, out, "asset_library_scope_required")
 	if msg := out["error"].(map[string]any)["message"].(string); !strings.Contains(msg, "asset library") {
 		t.Fatalf("scope hint %q", msg)
+	}
+}
+
+func TestAssetsUploadReusesAssetByContent(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "hero.png")
+	original := []byte("\x89PNG\r\n\x1a\noriginal")
+	if err := os.WriteFile(file, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	assets := make(map[string]string)
+	pin := cloudEpisodeTestSite(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/cli/assets" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read upload: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		sum := sha256.Sum256(body)
+		hash := r.URL.Query().Get("content_hash")
+		if hash != hex.EncodeToString(sum[:]) {
+			t.Errorf("content_hash = %q, want SHA-256 of uploaded bytes", hash)
+		}
+		status := http.StatusCreated
+		mu.Lock()
+		id, duplicate := assets[hash]
+		if hash != "" && duplicate {
+			status = http.StatusOK
+		} else {
+			id = fmt.Sprintf("asset-%d", len(assets)+1)
+			assets[hash] = id
+		}
+		mu.Unlock()
+		jsonReply(w, status, fmt.Sprintf(`{"id":%q}`, id))
+	})
+	upload := func() (string, any) {
+		t.Helper()
+		out := invoke(context.Background(), "assets", "upload", "--file", file, "--authorization-id", pin, "--json").result(t, true)
+		item, _ := out["asset_library"].(map[string]any)
+		id, _ := item["id"].(string)
+		return id, out["duplicate"]
+	}
+	first, firstDuplicate := upload()
+	second, secondDuplicate := upload()
+	if first == "" || firstDuplicate != false || second != first || secondDuplicate != true {
+		t.Fatalf("same bytes created %q (%v), then %q (%v)", first, firstDuplicate, second, secondDuplicate)
+	}
+	if err := os.WriteFile(file, []byte("\x89PNG\r\n\x1a\ndifferent"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	third, thirdDuplicate := upload()
+	if third == "" || third == first || thirdDuplicate != false {
+		t.Fatalf("different bytes delivered %q (%v), first asset was %q", third, thirdDuplicate, first)
 	}
 }
 

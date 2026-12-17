@@ -3,6 +3,8 @@ package ifytvcli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -426,6 +428,18 @@ func (c *client) libraryCLICommand(ctx context.Context, o options) (output, *fai
 	return result, nil
 }
 
+type libraryUploadReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r libraryUploadReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}
+
 func (c *client) uploadLibraryAsset(ctx context.Context, o options, result output) (output, *failure) {
 	mimeType := extensionMIME[strings.ToLower(filepath.Ext(o.file))]
 	if strings.EqualFold(filepath.Ext(o.file), ".txt") {
@@ -450,7 +464,33 @@ func (c *client) uploadLibraryAsset(ctx context.Context, o options, result outpu
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > limit {
 		return result, fail("invalid_reference", "Choose a non-empty regular file within the upload size limit.")
 	}
-	q := url.Values{}
+	// Hash and send the same snapshot so a source file edit cannot make the
+	// deduplication key refer to different bytes than the server receives.
+	snapshot, err := createStateTemp(os.TempDir())
+	if err != nil {
+		return result, fail("upload_unreadable", "Cannot create a private temporary file for the upload.")
+	}
+	defer os.Remove(snapshot.Name())
+	defer snapshot.Close()
+	digest := sha256.New()
+	source := libraryUploadReader{ctx, io.LimitReader(file, info.Size()+1)}
+	size, err := io.Copy(io.MultiWriter(snapshot, digest), source)
+	if ctx.Err() != nil {
+		return result, contextFailure(ctx)
+	}
+	if err != nil || size != info.Size() {
+		return result, fail("upload_unreadable", "Cannot copy the complete file for upload. Check the file and available temporary space.")
+	}
+	if _, err := snapshot.Seek(0, io.SeekStart); err != nil {
+		return result, fail("upload_unreadable", "Cannot read the temporary upload file.")
+	}
+	contentHash := hex.EncodeToString(digest.Sum(nil))
+	lock, problem := lockState(ctx, "asset-uploads", c.runScope, contentHash)
+	if problem != nil {
+		return result, problem
+	}
+	defer lock.unlock()
+	q := url.Values{"content_hash": {contentHash}}
 	if o.lib.title != "" {
 		q.Set("title", o.lib.title)
 	}
@@ -460,15 +500,12 @@ func (c *client) uploadLibraryAsset(ctx context.Context, o options, result outpu
 	if o.lib.folderSet && o.lib.folder != "root" {
 		q.Set("folder_id", strings.ToLower(o.lib.folder))
 	}
-	path := "/api/v1/cli/assets"
-	if len(q) != 0 {
-		path += "?" + q.Encode()
-	}
-	req, problem := c.request(ctx, http.MethodPost, path, io.LimitReader(file, info.Size()), true)
+	path := "/api/v1/cli/assets?" + q.Encode()
+	req, problem := c.request(ctx, http.MethodPost, path, io.LimitReader(snapshot, size), true)
 	if problem != nil {
 		return result, problem
 	}
-	req.ContentLength = info.Size()
+	req.ContentLength = size
 	req.Header.Set("Content-Type", mimeType)
 	req.Header.Set("Accept", "application/json")
 	resp, problem := c.send(req)
@@ -484,7 +521,7 @@ func (c *client) uploadLibraryAsset(ctx context.Context, o options, result outpu
 		return result, problem
 	}
 	duplicate := resp.StatusCode == http.StatusOK
-	result.AssetLibrary, result.Duplicate, result.Path, result.Bytes, result.Status = raw, &duplicate, o.file, info.Size(), "succeeded"
+	result.AssetLibrary, result.Duplicate, result.Path, result.Bytes, result.Status = raw, &duplicate, o.file, size, "succeeded"
 	return result, nil
 }
 
