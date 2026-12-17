@@ -2,11 +2,64 @@ package mediatool
 
 import (
 	"context"
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 )
+
+func TestFrameUsesVideoTrackWhenCoverComesFirst(t *testing.T) {
+	tools := requireTools(t)
+	dir := t.TempDir()
+	clip, frame := filepath.Join(dir, "cover.mp4"), filepath.Join(dir, "frame.png")
+	cmd := exec.Command(tools.FFmpeg, "-hide_banner", "-v", "error",
+		"-f", "lavfi", "-i", "color=blue:size=160x120:duration=0.5", "-f", "lavfi", "-i", "color=red:size=32x32",
+		"-map", "0:v", "-map", "1:v", "-c:v:0", "libx264", "-c:v:1", "mjpeg",
+		"-frames:v:1", "1", "-disposition:v:1", "attached_pic", clip)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("create clip with cover: %v %s", err, out)
+	}
+	data, err := os.ReadFile(clip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Put the cover metadata first inside moov so FFprobe enumerates the
+	// cover before the video track. Reordering leaves sample offsets intact.
+	findBox := func(boxes []byte, name string) (int, int) {
+		for at := 0; at+8 <= len(boxes); {
+			size := int(binary.BigEndian.Uint32(boxes[at:]))
+			if size < 8 || size > len(boxes)-at {
+				break
+			}
+			if string(boxes[at+4:at+8]) == name {
+				return at, at + size
+			}
+			at += size
+		}
+		t.Fatalf("fixture is missing MP4 box %s", name)
+		return 0, 0
+	}
+	start, end := findBox(data, "moov")
+	children := data[start+8 : end]
+	first, after := findBox(children, "udta")
+	metadata := append([]byte(nil), children[first:after]...)
+	copy(children[len(metadata):], children[:first])
+	copy(children, metadata)
+	if err := os.WriteFile(clip, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.Frame(context.Background(), clip, "first", frame); err != nil {
+		t.Fatal(err)
+	}
+	img, err := LoadImage(context.Background(), frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Rect.Dx() != 160 || img.Rect.Dy() != 120 {
+		t.Fatalf("got %v, want the 160x120 video frame", img.Rect)
+	}
+}
 
 func requireTools(t *testing.T) Tools {
 	t.Helper()

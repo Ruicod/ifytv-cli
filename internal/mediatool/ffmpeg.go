@@ -190,16 +190,16 @@ func (t Tools) Frame(ctx context.Context, in, at, out string) error {
 	var args []string
 	switch at {
 	case "first", "0":
-		args = []string{"-i", fileArg(in), "-map", "0:v:0", "-frames:v", "1"}
+		args = []string{"-i", fileArg(in), "-map", "0:V:0", "-frames:v", "1"}
 	case "last":
 		back := math.Min(1, math.Max(info.DurationSec, 0.05))
-		args = []string{"-sseof", "-" + strconv.FormatFloat(back, 'f', 3, 64), "-i", fileArg(in), "-map", "0:v:0", "-update", "1"}
+		args = []string{"-sseof", "-" + strconv.FormatFloat(back, 'f', 3, 64), "-i", fileArg(in), "-map", "0:V:0", "-update", "1"}
 	default:
 		sec, perr := strconv.ParseFloat(at, 64)
 		if perr != nil || sec < 0 || math.IsNaN(sec) || (info.DurationSec > 0 && sec >= info.DurationSec) {
 			return fail("invalid_time", "Use --at first, last or a time in seconds inside the %.3f-second video.", info.DurationSec)
 		}
-		args = []string{"-ss", strconv.FormatFloat(sec, 'f', 3, 64), "-i", fileArg(in), "-map", "0:v:0", "-frames:v", "1"}
+		args = []string{"-ss", strconv.FormatFloat(sec, 'f', 3, 64), "-i", fileArg(in), "-map", "0:V:0", "-frames:v", "1"}
 	}
 	return produce(out, func(temp string) error {
 		return t.run(ctx, append(args, "-f", "image2", "-c:v", "png", fileArg(temp))...)
@@ -263,7 +263,7 @@ func (t Tools) Trim(ctx context.Context, in string, startMS, endMS int64, out, m
 }
 
 func (t Tools) cutArgs(in string, startMS, endMS int64, copyStreams bool, temp string) []string {
-	args := []string{"-ss", seconds(startMS), "-i", fileArg(in), "-t", seconds(endMS - startMS), "-map", "0:v:0", "-map", "0:a?"}
+	args := []string{"-ss", seconds(startMS), "-i", fileArg(in), "-t", seconds(endMS - startMS), "-map", "0:V:0", "-map", "0:a?"}
 	if copyStreams {
 		args = append(args, "-c", "copy", "-avoid_negative_ts", "make_zero")
 	} else {
@@ -275,7 +275,7 @@ func (t Tools) cutArgs(in string, startMS, endMS int64, copyStreams bool, temp s
 }
 
 func (t Tools) keyframeAt(ctx context.Context, in string, ms int64) bool {
-	out, err := exec.CommandContext(ctx, t.FFprobe, "-v", "error", "-select_streams", "v:0",
+	out, err := exec.CommandContext(ctx, t.FFprobe, "-v", "error", "-select_streams", "V:0",
 		"-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", fileArg(in)).Output()
 	if err != nil {
 		return false
@@ -317,7 +317,7 @@ func (t Tools) CropVideo(ctx context.Context, in string, r Rect, hflip bool, out
 		filters = append(filters, "hflip")
 	}
 	filters = append(filters, "scale=trunc(iw/2)*2:trunc(ih/2)*2", "setsar=1")
-	args := append([]string{"-i", fileArg(in), "-map", "0:v:0", "-map", "0:a?", "-vf", strings.Join(filters, ",")}, fastH264...)
+	args := append([]string{"-i", fileArg(in), "-map", "0:V:0", "-map", "0:a?", "-vf", strings.Join(filters, ",")}, fastH264...)
 	args = append(args, "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart")
 	return produce(out, func(temp string) error { return t.run(ctx, append(args, fileArg(temp))...) })
 }
@@ -396,7 +396,7 @@ func (t Tools) Concat(ctx context.Context, ins []string, out string) error {
 	var args []string
 	for i, in := range ins {
 		args = append(args, "-i", fileArg(in))
-		graph = append(graph, fmt.Sprintf("[%d:v:0]scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v%d]", i, w, h, w, h, i))
+		graph = append(graph, fmt.Sprintf("[%d:V:0]scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v%d]", i, w, h, w, h, i))
 		join := fmt.Sprintf("[v%d]", i)
 		if anyAudio {
 			if infos[i].HasAudio {
@@ -447,7 +447,7 @@ func (t Tools) Scenes(ctx context.Context, in string, threshold float64, minShot
 		return nil, info, fail("usage", "Use a --threshold between 0 and 1 (0.3 is typical).")
 	}
 	filter := fmt.Sprintf("select='gt(scene,%s)',showinfo", strconv.FormatFloat(threshold, 'f', 3, 64))
-	log, err := t.runLog(ctx, "info", "-i", fileArg(in), "-map", "0:v:0", "-vf", filter, "-an", "-f", "null", "-")
+	log, err := t.runLog(ctx, "info", "-i", fileArg(in), "-map", "0:V:0", "-vf", filter, "-an", "-f", "null", "-")
 	if err != nil {
 		return nil, info, err
 	}

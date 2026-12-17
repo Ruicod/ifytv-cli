@@ -121,6 +121,31 @@ func TestResizeKeepsAspectAndColor(t *testing.T) {
 	}
 }
 
+func TestResizeKeepsScratchProportionalToStripWidth(t *testing.T) {
+	img := gradient(1024, 900)
+	measurement := testing.Benchmark(func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			Resize(img, 64, 56)
+		}
+	})
+	if allocated := measurement.AllocedBytesPerOp(); allocated > 4<<20 {
+		t.Fatalf("resizing allocated %d bytes per image, want at most 4 MiB", allocated)
+	}
+}
+
+func TestComposeRejectsOverflowingLayerSize(t *testing.T) {
+	dir := t.TempDir()
+	if err := SavePNG(filepath.Join(dir, "layer.png"), gradient(2, 2)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Compose(context.Background(), ComposeSpec{Width: 2, Height: 2, Layers: []Layer{{
+		Shape: Shape{Type: "image"}, Path: "layer.png", Scale: 1e308,
+	}}}, dir)
+	if problem, ok := IsMediaError(err); !ok || problem.Code != "invalid_spec" {
+		t.Fatalf("expected invalid_spec for overflowing layer size, got %v", err)
+	}
+}
+
 func TestMaskToolsFollowWebConvention(t *testing.T) {
 	img := Fill(100, 100, color.NRGBA{0, 0, 255, 255})
 	mask := Fill(100, 100, color.NRGBA{0, 0, 0, 255})

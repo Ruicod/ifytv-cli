@@ -272,11 +272,7 @@ func Compose(ctx context.Context, spec ComposeSpec, baseDir string) (*image.NRGB
 	if len(spec.Layers) == 0 || len(spec.Layers) > 200 {
 		return nil, fail("invalid_spec", "Compose needs 1 to 200 layers.")
 	}
-	images := make([]*image.NRGBA, len(spec.Layers))
-	for i, layer := range spec.Layers {
-		if layer.Type != "image" {
-			continue
-		}
+	loadLayer := func(i int, layer Layer) (*image.NRGBA, error) {
 		path := layer.Path
 		if path == "" {
 			return nil, withIndex(fail("invalid_spec", "An image layer needs a path."), "layers", i)
@@ -288,13 +284,25 @@ func Compose(ctx context.Context, spec ComposeSpec, baseDir string) (*image.NRGB
 		if err != nil {
 			return nil, withIndex(err, "layers", i)
 		}
-		images[i] = img
-		if spec.Width == 0 && spec.Height == 0 {
-			spec.Width, spec.Height = img.Rect.Dx(), img.Rect.Dy()
+		return img, nil
+	}
+	var firstImage *image.NRGBA
+	firstIndex := -1
+	if spec.Width == 0 && spec.Height == 0 {
+		for i, layer := range spec.Layers {
+			if layer.Type == "image" {
+				img, err := loadLayer(i, layer)
+				if err != nil {
+					return nil, err
+				}
+				firstIndex, firstImage = i, img
+				spec.Width, spec.Height = img.Rect.Dx(), img.Rect.Dy()
+				break
+			}
 		}
 	}
-	if spec.Width < 1 || spec.Height < 1 || spec.Width > MaxImageEdge || spec.Height > MaxImageEdge {
-		return nil, fail("invalid_spec", "Set width and height between 1 and %d, or start with an image layer.", MaxImageEdge)
+	if !validImageSize(spec.Width, spec.Height) {
+		return nil, fail("invalid_spec", "Set canvas dimensions within %d pixels per edge and %d total pixels, or use an image layer to set the dimensions.", MaxImageEdge, maxImagePixels)
 	}
 	bg, err := ParseColor(spec.Background, color.NRGBA{})
 	if err != nil {
@@ -302,6 +310,9 @@ func Compose(ctx context.Context, spec ComposeSpec, baseDir string) (*image.NRGB
 	}
 	out := Fill(spec.Width, spec.Height, bg)
 	for i, layer := range spec.Layers {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		opacity := 1.0
 		if layer.Opacity != nil {
 			if *layer.Opacity < 0 || *layer.Opacity > 1 {
@@ -317,7 +328,15 @@ func Compose(ctx context.Context, spec ComposeSpec, baseDir string) (*image.NRGB
 			}
 			continue
 		}
-		img := images[i]
+		var img *image.NRGBA
+		if i == firstIndex {
+			img, firstImage = firstImage, nil
+		} else {
+			img, err = loadLayer(i, layer)
+			if err != nil {
+				return nil, err
+			}
+		}
 		x, y := layer.X, layer.Y
 		tw, th := layer.W, layer.H
 		if spec.Units == "ratio" {
@@ -342,10 +361,11 @@ func Compose(ctx context.Context, spec ComposeSpec, baseDir string) (*image.NRGB
 			}
 			tw, th = sw*scale, sh*scale
 		}
-		rw, rh := max(1, int(math.Round(tw))), max(1, int(math.Round(th)))
-		if rw > MaxImageEdge || rh > MaxImageEdge {
-			return nil, withIndex(fail("invalid_spec", "A layer exceeds %d pixels.", MaxImageEdge), "layers", i)
+		tw, th = math.Max(1, math.Round(tw)), math.Max(1, math.Round(th))
+		if math.IsNaN(tw) || math.IsNaN(th) || tw > MaxImageEdge || th > MaxImageEdge || tw*th > maxImagePixels {
+			return nil, withIndex(fail("invalid_spec", "A layer must fit within %d pixels per edge and %d total pixels.", MaxImageEdge, maxImagePixels), "layers", i)
 		}
+		rw, rh := int(tw), int(th)
 		if rw != img.Rect.Dx() || rh != img.Rect.Dy() {
 			img = Resize(img, rw, rh)
 		}

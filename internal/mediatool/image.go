@@ -18,6 +18,13 @@ import (
 // MaxImageEdge bounds every image dimension the tools read or write.
 const MaxImageEdge = 16384
 
+// Bound the decoded surface as well as each edge. This includes UHD 8K.
+const maxImagePixels = 32 << 20
+
+func validImageSize(w, h int) bool {
+	return w > 0 && h > 0 && w <= MaxImageEdge && h <= MaxImageEdge && w*h <= maxImagePixels
+}
+
 // MaxResizeEdge matches the web's 放大 limit on the long edge.
 const MaxResizeEdge = 4096
 
@@ -36,8 +43,8 @@ func LoadImage(ctx context.Context, path string) (*image.NRGBA, error) {
 	if err != nil {
 		return nil, fail("invalid_image", "%s is not a PNG, JPEG, GIF or WebP image.", filepath.Base(path))
 	}
-	if cfg.Width < 1 || cfg.Height < 1 || cfg.Width > MaxImageEdge || cfg.Height > MaxImageEdge {
-		return nil, fail("invalid_image", "%s exceeds %d pixels on an edge.", filepath.Base(path), MaxImageEdge)
+	if !validImageSize(cfg.Width, cfg.Height) {
+		return nil, fail("invalid_image", "%s must fit within %d pixels per edge and %d total pixels.", filepath.Base(path), MaxImageEdge, maxImagePixels)
 	}
 	if _, err := f.Seek(0, 0); err != nil {
 		return nil, fail("input_unreadable", "Cannot read the image %s.", filepath.Base(path))
@@ -53,6 +60,13 @@ func loadViaFFmpeg(ctx context.Context, path string) (*image.NRGBA, error) {
 	tools, err := FindTools()
 	if err != nil {
 		return nil, fail("webp_unsupported", "Reading WebP needs FFmpeg on PATH. Convert the image to PNG first.")
+	}
+	info, err := tools.Probe(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.HasVideo || !validImageSize(info.Width, info.Height) {
+		return nil, fail("invalid_image", "%s must fit within %d pixels per edge and %d total pixels.", filepath.Base(path), MaxImageEdge, maxImagePixels)
 	}
 	dir, err := os.MkdirTemp("", "ifytv-webp-*")
 	if err != nil {
@@ -284,44 +298,46 @@ func Resize(img *image.NRGBA, w, h int) *image.NRGBA {
 	if sw == w && sh == h {
 		return subImage(img, img.Rect)
 	}
-	src := make([]float32, sw*sh*4)
-	for i := 0; i < sw*sh; i++ {
-		a := float32(img.Pix[i*4+3]) / 255
-		src[i*4] = float32(img.Pix[i*4]) * a
-		src[i*4+1] = float32(img.Pix[i*4+1]) * a
-		src[i*4+2] = float32(img.Pix[i*4+2]) * a
-		src[i*4+3] = a * 255
-	}
 	xt, yt := resampleTaps(sw, w), resampleTaps(sh, h)
-	mid := make([]float32, w*sh*4)
-	for y := 0; y < sh; y++ {
-		for x := 0; x < w; x++ {
-			var acc [4]float32
-			for _, t := range xt[x] {
-				p := (y*sw + t.index) * 4
-				for c := 0; c < 4; c++ {
-					acc[c] += src[p+c] * t.weight
-				}
-			}
-			copy(mid[(y*w+x)*4:], acc[:])
-		}
-	}
 	out := image.NewNRGBA(image.Rect(0, 0, w, h))
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			var acc [4]float32
-			for _, t := range yt[y] {
-				p := (t.index*w + x) * 4
-				for c := 0; c < 4; c++ {
-					acc[c] += mid[p+c] * t.weight
+	// The separable filter needs all source rows, but each output column is
+	// independent. Reuse one narrow strip of horizontal results.
+	stride := min(w, 64)
+	mid := make([][4]float32, stride*sh)
+	for start := 0; start < w; start += stride {
+		columns := min(stride, w-start)
+		for y := 0; y < sh; y++ {
+			row := img.Pix[img.PixOffset(0, y):]
+			for x := 0; x < columns; x++ {
+				var acc [4]float32
+				for _, t := range xt[start+x] {
+					p := t.index * 4
+					a := float32(row[p+3]) / 255
+					for c := 0; c < 3; c++ {
+						premultiplied := float32(row[p+c]) * a
+						acc[c] += premultiplied * t.weight
+					}
+					acc[3] += (a * 255) * t.weight
 				}
+				mid[y*stride+x] = acc
 			}
-			o := out.PixOffset(x, y)
-			a := clampF(acc[3], 0, 255)
-			out.Pix[o+3] = uint8(a + 0.5)
-			if a > 0 {
-				for c := 0; c < 3; c++ {
-					out.Pix[o+c] = uint8(clampF(acc[c]*255/a, 0, 255) + 0.5)
+		}
+		for y := 0; y < h; y++ {
+			for x := 0; x < columns; x++ {
+				var acc [4]float32
+				for _, t := range yt[y] {
+					p := mid[t.index*stride+x]
+					for c := 0; c < 4; c++ {
+						acc[c] += p[c] * t.weight
+					}
+				}
+				o := out.PixOffset(start+x, y)
+				a := clampF(acc[3], 0, 255)
+				out.Pix[o+3] = uint8(a + 0.5)
+				if a > 0 {
+					for c := 0; c < 3; c++ {
+						out.Pix[o+c] = uint8(clampF(acc[c]*255/a, 0, 255) + 0.5)
+					}
 				}
 			}
 		}
@@ -439,8 +455,8 @@ func over(dst, src []uint8, opacity float32) {
 // Pad places img on a transparent width×height canvas with its top-left at
 // (x, y), the input an outpaint edit expects. Parts outside the canvas are cut.
 func Pad(img *image.NRGBA, width, height, x, y int) (*image.NRGBA, error) {
-	if width < 1 || height < 1 || width > MaxImageEdge || height > MaxImageEdge {
-		return nil, fail("invalid_size", "Use a --width and --height between 1 and %d.", MaxImageEdge)
+	if !validImageSize(width, height) {
+		return nil, fail("invalid_size", "Use a canvas within %d pixels per edge and %d total pixels.", MaxImageEdge, maxImagePixels)
 	}
 	r := image.Rect(x, y, x+img.Rect.Dx(), y+img.Rect.Dy())
 	if !r.Overlaps(image.Rect(0, 0, width, height)) {
