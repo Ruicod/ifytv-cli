@@ -23,7 +23,7 @@ func TestAuthenticatedSitesRequireTLSOutsideLoopback(t *testing.T) {
 	}
 	for _, site := range []string{"http://localhost:8080", "http://LOCALHOST", "http://127.0.0.2:8080", "http://[::1]:8080", "https://example.invalid", ""} {
 		c, problem := newClient(site, testKey, true)
-		if problem != nil || (site == "" && c.base.String() != "https://video.fastaitoken.com") {
+		if problem != nil || (site == "" && c.base.String() != "https://www.ifytv.cn") {
 			t.Error("rejected trusted site", site, problem)
 		}
 	}
@@ -41,6 +41,42 @@ func TestAuthenticatedSitesRequireTLSOutsideLoopback(t *testing.T) {
 	}
 	if _, problem := newClient("http://example.invalid", testKey, false); problem != nil {
 		t.Fatal("public HTTP catalog rejected")
+	}
+}
+
+func TestCLIRateLimitPreservesRequestBoundaries(t *testing.T) {
+	const editPath = "/api/v1/cli/projects/" + projectID + "/operations"
+	for _, tc := range []struct {
+		name, method, path, key, retryAfter, code, wantCode string
+		status                                              int
+	}{
+		{"long Retry-After", http.MethodGet, snapshotTestPath, "", "120", "rate_limit_exceeded", "rate_limit_exceeded", 429},
+		{"deadline during backoff", http.MethodGet, snapshotTestPath, "", "2", "rate_limit_exceeded", "timeout", 429},
+		{"daily quota", http.MethodGet, snapshotTestPath, "", "2", "canvas_asset_daily_limit", "canvas_asset_daily_limit", 429},
+		{"paid create", http.MethodPost, productionTestTasks, taskID, "2", "rate_limit_exceeded", "rate_limit_exceeded", 429},
+		{"ambiguous edit reply", http.MethodPost, editPath, taskID, "", "http_error", "http_error", 502},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			c := productionTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if r.Method != tc.method || r.URL.Path != tc.path || r.Header.Get("Idempotency-Key") != tc.key {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+				}
+				w.Header().Set("Retry-After", tc.retryAfter)
+				jsonReply(w, tc.status, `{"error":{"code":"`+tc.code+`"}}`)
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			var response any
+			problem := c.json(ctx, tc.method, tc.path, nil, tc.key, true, &response)
+			if problem == nil || problem.Code != tc.wantCode || requests.Load() != 1 {
+				t.Fatalf("failure=%+v requests=%d", problem, requests.Load())
+			}
+			if tc.retryAfter == "120" && problem.RetryAfterSeconds != 120 {
+				t.Fatalf("lost the server's retry delay: %+v", problem)
+			}
+		})
 	}
 }
 

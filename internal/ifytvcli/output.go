@@ -12,15 +12,18 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/Ruicod/ifytv-cli/internal/episodeqa"
 	"github.com/Ruicod/ifytv-cli/internal/install"
+	"github.com/Ruicod/ifytv-cli/internal/productionplan"
 )
 
 type failure struct {
-	Code          string `json:"code"`
-	Message       string `json:"message"`
-	HTTPStatus    int    `json:"http_status,omitempty"`
-	retryAfter    time.Duration
-	invalidDevice bool
+	Code              string `json:"code"`
+	Message           string `json:"message"`
+	HTTPStatus        int    `json:"http_status,omitempty"`
+	RetryAfterSeconds int64  `json:"retry_after_seconds,omitempty"`
+	retryAfter        time.Duration
+	invalidDevice     bool
 }
 
 func fail(code, message string) *failure { return &failure{Code: code, Message: message} }
@@ -59,6 +62,25 @@ type output struct {
 	AssetID            string                       `json:"asset_id,omitempty"`
 	ProjectURL         string                       `json:"project_url,omitempty"`
 	Canvas             *canvasSnapshot              `json:"canvas,omitempty"`
+	CanvasModelCatalog *canvasModelCatalog          `json:"canvas_model_catalog,omitempty"`
+	CanvasProjects     *canvasAgentProjectPage      `json:"canvas_projects,omitempty"`
+	CanvasAccess       *canvasAgentAccess           `json:"canvas_access,omitempty"`
+	Storyboard         *storyboardReport            `json:"storyboard,omitempty"`
+	CanvasEdit         *canvasAgentReceipt          `json:"canvas_edit,omitempty"`
+	CanvasUpload       *canvasAgentUpload           `json:"canvas_upload,omitempty"`
+	CanvasProject      *canvasAgentProjectChange    `json:"canvas_project,omitempty"`
+	AccountUsage       *canvasAgentUsage            `json:"account_usage,omitempty"`
+	CanvasVersions     *canvasAgentVersionPage      `json:"canvas_versions,omitempty"`
+	CanvasChanges      *canvasAgentChangePage       `json:"canvas_changes,omitempty"`
+	CanvasComments     *canvasAgentCommentPage      `json:"canvas_comments,omitempty"`
+	CanvasComment      *canvasAgentComment          `json:"canvas_comment,omitempty"`
+	CanvasManage       *canvasManageResult          `json:"canvas_manage,omitempty"`
+	CanvasShare        any                          `json:"canvas_share,omitempty"`
+	NodeQuote          *canvasNodeQuote             `json:"node_quote,omitempty"`
+	NodeRun            *canvasNodeRun               `json:"node_run,omitempty"`
+	CanvasTool         *canvasToolResult            `json:"canvas_tool,omitempty"`
+	PaidMedia          json.RawMessage              `json:"paid_media,omitempty"`
+	SkillAnalysis      *canvasSkillAnalysis         `json:"skill_analysis,omitempty"`
 	Duplicate          *bool                        `json:"duplicate,omitempty"`
 	AuthorizationURL   string                       `json:"authorization_url,omitempty"`
 	AuthorizationID    string                       `json:"authorization_id,omitempty"`
@@ -72,6 +94,20 @@ type output struct {
 	EpisodeRun         *productionRun               `json:"episode_run,omitempty"`
 	EpisodeRuns        *productionRunList           `json:"episode_runs,omitempty"`
 	EpisodeQuote       *productionRunQuote          `json:"episode_quote,omitempty"`
+	EpisodePlan        *productionplan.Summary      `json:"episode_plan,omitempty"`
+	EpisodePreflight   *planPreflight               `json:"episode_preflight,omitempty"`
+	EpisodeEdit        *productionRunEdit           `json:"episode_edit,omitempty"`
+	EpisodeReview      *productionReview            `json:"episode_review,omitempty"`
+	EpisodeRender      *productionRender            `json:"episode_render,omitempty"`
+	EpisodeEvents      *productionEventPage         `json:"episode_events,omitempty"`
+	EpisodeAudit       *episodeqa.Report            `json:"episode_audit,omitempty"`
+	Library            *libraryPage                 `json:"library,omitempty"`
+	LibraryAsset       *libraryAsset                `json:"library_asset,omitempty"`
+	AssetLibrary       json.RawMessage              `json:"asset_library,omitempty"`
+	Workflow           json.RawMessage              `json:"workflow,omitempty"`
+	WorkflowApply      *workflowApplyResult         `json:"workflow_apply,omitempty"`
+	CapabilityCatalog  *capabilityCatalogPage       `json:"capability_catalog,omitempty"`
+	Capability         *capabilityCatalogDetail     `json:"capability,omitempty"`
 	MediaCapabilities  *productionMediaCapabilities `json:"media_capabilities,omitempty"`
 	Models             *[]capability                `json:"models,omitempty"`
 	Version            string                       `json:"version,omitempty"`
@@ -141,6 +177,15 @@ func render(stdout, stderr io.Writer, result output, jsonMode bool, secrets ...s
 			lines = append(lines, m.ID+"  "+m.DisplayName)
 		}
 	}
+	if catalog := result.CanvasModelCatalog; catalog != nil {
+		lines = append(lines, "Published canvas models. Use ifytv capabilities search with a device approval to check execution access.")
+		for _, channel := range catalog.Channels {
+			lines = append(lines, fmt.Sprintf("%s (%d models)", channel.Capability, len(channel.Models)))
+			for _, model := range channel.Models {
+				lines = append(lines, "  "+strings.TrimSpace(model.Model+"  "+model.DisplayName))
+			}
+		}
+	}
 	if caps := result.MediaCapabilities; caps != nil {
 		for _, model := range caps.ImageModels {
 			lines = append(lines, "Image model "+model)
@@ -153,8 +198,64 @@ func render(stdout, stderr io.Writer, result output, jsonMode bool, secrets ...s
 	if snapshot := result.Canvas; snapshot != nil {
 		lines = append(lines, fmt.Sprintf("Canvas %s, revision %d, %d nodes. Use --json for the full snapshot.", snapshot.Title, snapshot.Revision, len(snapshot.Nodes)))
 	}
-	if result.Status == "ready" {
+	if plan := result.EpisodePlan; plan != nil {
+		lines = append(lines, fmt.Sprintf("Episode plan %s v%d: %d shots and %d steps", plan.EpisodeID, plan.PlanVersion, plan.ShotCount, plan.StepCount))
+	} else if draft := result.Storyboard; draft != nil {
+		if result.CanvasEdit != nil {
+			lines = append(lines, fmt.Sprintf("Storyboard saved at revision %d. No generation requested.", result.CanvasEdit.Revision))
+		} else if result.Status == "ready" {
+			lines = append(lines, fmt.Sprintf("Checked permissions for %d draft operations. Nothing written.", draft.OperationCount))
+		}
+	} else if result.Status == "ready" {
 		lines = append(lines, "Episode export tools are ready.")
+	}
+	if result.EpisodePreflight != nil {
+		for _, issue := range result.EpisodePreflight.Errors {
+			lines = append(lines, issue.Path+": "+issue.Code)
+		}
+	}
+	if result.EpisodeReview != nil {
+		lines = append(lines, "Episode review "+result.EpisodeReview.CheckID+" "+result.EpisodeReview.Status)
+	}
+	if result.EpisodeRender != nil {
+		lines = append(lines, "Episode render "+result.EpisodeRender.RenderID+" "+result.EpisodeRender.Status)
+	}
+	if result.EpisodeEvents != nil {
+		for _, event := range result.EpisodeEvents.Events {
+			lines = append(lines, fmt.Sprintf("%d %s %s", event.Seq, event.Type, event.StepID))
+		}
+		if *result.EpisodeEvents.SnapshotRequired {
+			lines = append(lines, "Read the complete episode status before polling again.")
+		}
+	}
+	if result.EpisodeAudit != nil {
+		lines = append(lines, "Episode audit "+result.EpisodeAudit.Status+" (see --json for line results)")
+	}
+	if result.Library != nil {
+		for _, entry := range result.Library.Items {
+			lines = append(lines, fmt.Sprintf("%s v%d  %s", entry.EntityID, entry.Version, entry.Name))
+		}
+	}
+	if result.LibraryAsset != nil {
+		entry := result.LibraryAsset
+		lines = append(lines, fmt.Sprintf("%s v%d  %s", entry.EntityID, entry.Version, entry.Name))
+	}
+	if len(result.AssetLibrary) != 0 || len(result.Workflow) != 0 {
+		lines = append(lines, "Site reply saved in --json output.")
+	}
+	if apply := result.WorkflowApply; apply != nil {
+		lines = append(lines, fmt.Sprintf("Workflow %s placed %d cards in %d stages at revision %d", apply.WorkflowID, len(apply.NodeIDs), len(apply.Stages), apply.Revision))
+	}
+	if result.CapabilityCatalog != nil {
+		for _, capability := range result.CapabilityCatalog.Items {
+			lines = append(lines, capability.Kind+" "+capability.ID+"  "+capability.Title)
+		}
+		if reason := safeCode(result.CapabilityCatalog.Diagnostics["image"]); reason != "" {
+			lines = append(lines, "Image catalog diagnostic: "+reason)
+		}
+	}
+	if result.Capability != nil {
+		lines = append(lines, result.Capability.Kind+" "+result.Capability.ID+" (see --json for schemas)")
 	}
 	if result.EpisodeRun != nil {
 		lines = append(lines, "Episode run "+result.EpisodeRun.RunID+" "+result.EpisodeRun.Status)
@@ -176,7 +277,9 @@ func render(stdout, stderr io.Writer, result output, jsonMode bool, secrets ...s
 			lines = append(lines, "The site did not confirm a total upper bound.")
 		}
 	}
-	if result.RequestID != "" {
+	if result.RequestID != "" && result.Storyboard != nil {
+		lines = append(lines, "Storyboard request ID "+result.RequestID)
+	} else if result.RequestID != "" {
 		lines = append(lines, "Episode request ID "+result.RequestID)
 	}
 	if result.Workspaces != nil {
@@ -190,6 +293,10 @@ func render(stdout, stderr io.Writer, result output, jsonMode bool, secrets ...s
 	}
 	if result.TaskID != "" {
 		lines = append(lines, strings.TrimSpace(result.TaskID+" "+result.Status))
+	}
+	if result.CanvasShare != nil {
+		data, _ := json.Marshal(result.CanvasShare)
+		lines = append(lines, string(data))
 	}
 	if result.Path != "" {
 		lines = append(lines, result.Path)

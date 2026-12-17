@@ -1,32 +1,35 @@
 package ifytvcli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Ruicod/ifytv-cli/internal/productionplan"
 )
 
 type productionRun struct {
-	ProjectID   string               `json:"project_id"`
-	RunID       string               `json:"run_id"`
-	EpisodeID   string               `json:"episode_id"`
-	PlanVersion uint64               `json:"plan_version"`
-	PlanHash    string               `json:"plan_hash"`
-	Revision    uint64               `json:"revision"`
-	Status      string               `json:"status"`
-	NextAction  productionNextAction `json:"next_action"`
-	Steps       []productionRunStep  `json:"steps"`
-	Billing     json.RawMessage      `json:"billing"`
-	Artifact    *productionArtifact  `json:"artifact,omitempty"`
-	NextCursor  string               `json:"next_cursor,omitempty"`
+	ProjectID    string                  `json:"project_id"`
+	RunID        string                  `json:"run_id"`
+	EpisodeID    string                  `json:"episode_id"`
+	PlanVersion  uint64                  `json:"plan_version"`
+	PlanHash     string                  `json:"plan_hash"`
+	Workflow     string                  `json:"workflow,omitempty"`
+	CanvasPhase  string                  `json:"canvas_phase,omitempty"`
+	CanvasLayout *productionCanvasLayout `json:"canvas_layout,omitempty"`
+	PlanIssues   []preflightIssue        `json:"plan_issues,omitempty"`
+	Revision     uint64                  `json:"revision"`
+	Status       string                  `json:"status"`
+	NextAction   productionNextAction    `json:"next_action"`
+	Steps        []productionRunStep     `json:"steps"`
+	Billing      json.RawMessage         `json:"billing"`
+	Artifact     *productionArtifact     `json:"artifact,omitempty"`
+	NextCursor   string                  `json:"next_cursor,omitempty"`
 }
 
 type productionNextAction struct {
@@ -98,19 +101,10 @@ type productionBudget struct {
 type productionResumeRequest struct {
 	ExpectedRevision uint64            `json:"expected_revision"`
 	PlanHash         string            `json:"plan_hash"`
+	Workflow         string            `json:"workflow,omitempty"`
 	QuoteID          string            `json:"quote_id,omitempty"`
 	Budget           *productionBudget `json:"budget,omitempty"`
 	StepIDs          []string          `json:"step_ids,omitempty"`
-}
-
-type productionPlan struct {
-	EpisodeID   string            `json:"episode_id"`
-	PlanVersion uint64            `json:"plan_version"`
-	Ratio       string            `json:"ratio"`
-	Scenes      []json.RawMessage `json:"scenes"`
-	Entities    []json.RawMessage `json:"entities"`
-	Shots       []json.RawMessage `json:"shots"`
-	Steps       []json.RawMessage `json:"steps"`
 }
 
 type productionRunIdentity struct {
@@ -120,6 +114,9 @@ type productionRunIdentity struct {
 	planVersion uint64
 	planHash    string
 	minRevision uint64
+	workflow    string
+	canvasPhase string
+	laterPage   bool
 }
 
 func productionRunsPath(project string) string {
@@ -139,6 +136,8 @@ func (r *productionRun) validate(want productionRunIdentity) bool {
 		(want.episodeID != "" && r.EpisodeID != want.episodeID) ||
 		(want.planVersion != 0 && r.PlanVersion != want.planVersion) ||
 		(want.planHash != "" && r.PlanHash != want.planHash) ||
+		(want.workflow != "" && r.Workflow != want.workflow) ||
+		(want.canvasPhase != "" && r.CanvasPhase != want.canvasPhase) ||
 		r.Steps == nil || !jsonObject(r.Billing) || !validProductionNextAction(r.NextAction) ||
 		(r.NextCursor != "" && !validProductionCursor(r.NextCursor)) {
 		return false
@@ -158,6 +157,14 @@ func (r *productionRun) validate(want productionRunIdentity) bool {
 	}
 	if r.Status == "succeeded" && (r.Artifact == nil || r.Artifact.NodeID == "" || r.Artifact.AssetID == "") {
 		return false
+	}
+	if !r.validCanvasLayout(!want.laterPage && r.NextCursor == "") {
+		return false
+	}
+	for _, issue := range r.PlanIssues {
+		if !issue.valid() {
+			return false
+		}
 	}
 	seen := make(map[string]bool, len(r.Steps))
 	for _, step := range r.Steps {
@@ -245,38 +252,6 @@ func validProductionCursor(value string) bool {
 	return len(value) <= 4096 && utf8.ValidString(value) && strings.IndexFunc(value, unicode.IsControl) == -1
 }
 
-func readEpisodePlan(path string) (productionPlan, json.RawMessage, *failure) {
-	var plan productionPlan
-	f, err := os.Open(path)
-	if err != nil {
-		return plan, nil, fail("spec_unreadable", "Cannot open the episode plan supplied with --spec.")
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return plan, nil, fail("invalid_episode_plan", "Supply an episode plan as a readable regular JSON file.")
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxJSONBytes+1))
-	raw = bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
-	if err != nil || len(raw) > maxJSONBytes || !utf8.Valid(raw) {
-		return plan, nil, fail("invalid_episode_plan", "Use a UTF-8 episode plan JSON file of at most 4 MiB.")
-	}
-	if json.Unmarshal(raw, &plan) != nil || !validUUID(plan.EpisodeID) || plan.PlanVersion == 0 ||
-		(plan.Ratio != "9:16" && plan.Ratio != "16:9") || plan.Scenes == nil ||
-		plan.Entities == nil || plan.Shots == nil || plan.Steps == nil {
-		return plan, nil, fail("invalid_episode_plan", "Use episode_id, plan_version, ratio and arrays for scenes, entities, shots and steps.")
-	}
-	for _, rows := range [][]json.RawMessage{plan.Scenes, plan.Entities, plan.Shots, plan.Steps} {
-		for _, row := range rows {
-			if !jsonObject(row) {
-				return plan, nil, fail("invalid_episode_plan", "The items in an episode plan must be JSON objects.")
-			}
-		}
-	}
-	plan.EpisodeID = strings.ToLower(plan.EpisodeID)
-	return plan, raw, nil
-}
-
 func (c *client) productionRunCommand(ctx context.Context, o options) (output, *failure) {
 	p := o.production
 	result := output{RequestID: p.requestID}
@@ -289,6 +264,12 @@ func (c *client) productionRunCommand(ctx context.Context, o options) (output, *
 		projectID: o.project, runID: p.runID, episodeID: p.episodeID, planHash: p.planHash, minRevision: o.revision,
 	}
 	path := productionRunsPath(o.project)
+	if p.canvasNative {
+		want.workflow = productionplan.CanvasNativeWorkflow
+		if o.command == "episode quote" || o.command == "episode resume" {
+			want.canvasPhase = productionplan.CanvasProduction
+		}
+	}
 	var problem *failure
 	switch o.command {
 	case "episode status":
@@ -302,6 +283,11 @@ func (c *client) productionRunCommand(ctx context.Context, o options) (output, *
 			result.EpisodeRuns, problem = c.listProductionRuns(ctx, path, want, p.requestID, p.operation, p.cursor)
 		}
 	case "episode quote":
+		if p.canvasNative {
+			if problem := c.confirmCanvasProduction(ctx, path, want); problem != nil {
+				return result, c.workflowFailure(&result, problem)
+			}
+		}
 		var quote productionRunQuote
 		body, _ := json.Marshal(productionQuoteRequest{PlanHash: p.planHash, StepIDs: p.steps})
 		problem = c.json(ctx, http.MethodPost, path+"/"+p.runID+"/quote", body, "", true, &quote, http.StatusOK)
@@ -314,21 +300,43 @@ func (c *client) productionRunCommand(ctx context.Context, o options) (output, *
 		}
 	case "episode plan", "episode resume":
 		var payload []byte
+		var validateNew func() *failure
 		postPath := path
 		if o.command == "episode plan" {
-			plan, raw, specProblem := readEpisodePlan(o.spec)
+			raw, specProblem := readWorkflowSpec(o.spec, "invalid_episode_plan")
 			if specProblem != nil {
 				return result, specProblem
 			}
+			plan, specProblem := productionPlanIdentity(raw)
+			if specProblem != nil {
+				return result, specProblem
+			}
+			validateNew = func() *failure {
+				summary, err := productionplan.Validate(raw)
+				if err != nil {
+					return fail("invalid_episode_plan", err.Error())
+				}
+				if summary.Workflow != plan.Workflow || summary.CanvasPhase != plan.CanvasPhase {
+					return fail("invalid_episode_plan", "Write the canvas workflow and phase using the canonical field names.")
+				}
+				if summary.Workflow != "" {
+					return c.preflightEpisodePlan(ctx, &result, o.project, summary, raw, true)
+				}
+				return nil
+			}
 			want.episodeID, want.planVersion = plan.EpisodeID, plan.PlanVersion
+			want.workflow, want.canvasPhase = plan.Workflow, plan.CanvasPhase
 			payload, _ = json.Marshal(struct {
 				ExpectedRevision uint64          `json:"expected_revision"`
 				Plan             json.RawMessage `json:"plan"`
 			}{o.revision, raw})
 		} else {
 			postPath = path + "/" + p.runID + "/resume"
+			if p.canvasNative {
+				validateNew = func() *failure { return c.confirmCanvasProduction(ctx, path, want) }
+			}
 			request := productionResumeRequest{
-				ExpectedRevision: o.revision, PlanHash: p.planHash, QuoteID: p.quoteID, StepIDs: p.steps,
+				ExpectedRevision: o.revision, PlanHash: p.planHash, Workflow: want.workflow, QuoteID: p.quoteID, StepIDs: p.steps,
 			}
 			if p.budget != nil {
 				request.Budget = &productionBudget{Currency: p.currency, MaxTotalUnits: *p.budget}
@@ -336,17 +344,13 @@ func (c *client) productionRunCommand(ctx context.Context, o options) (output, *
 			payload, _ = json.Marshal(request)
 		}
 		var run *productionRun
-		run, problem = c.mutateProductionRun(ctx, o, postPath, payload, want)
+		run, problem = c.mutateProductionRun(ctx, o, postPath, payload, want, validateNew)
 		if run != nil {
 			c.addProductionRun(&result, run)
 		}
 	}
 	if problem != nil {
-		c.addProjectConsent(&result, problem)
-		if problem.HTTPStatus == http.StatusNotFound && problem.Code == "http_error" {
-			problem.Code = "episode_orchestration_unavailable"
-			problem.Message = "This site has not exposed cloud episode orchestration to this device. Keep the project and request IDs."
-		}
+		problem = c.workflowFailure(&result, problem)
 	}
 	return result, problem
 }
@@ -365,12 +369,13 @@ func (c *client) readProductionRun(ctx context.Context, path string, want produc
 	path += "/" + want.runID
 	if cursor != "" {
 		path += "?" + url.Values{"cursor": {cursor}}.Encode()
+		want.laterPage = true
 	}
 	if problem := c.json(ctx, http.MethodGet, path, nil, "", true, &run, http.StatusOK); problem != nil {
 		return nil, problem
 	}
-	if !run.validate(want) {
-		return nil, invalidProductionRunReply()
+	if problem := productionRunReplyFailure(&run, want); problem != nil {
+		return nil, problem
 	}
 	return &run, nil
 }
@@ -417,8 +422,8 @@ func (c *client) listProductionRuns(ctx context.Context, path string, want produ
 		}
 	}
 	for i := range result.Items {
-		if !result.Items[i].validate(want) {
-			return nil, invalidProductionRunReply()
+		if problem := productionRunReplyFailure(&result.Items[i], want); problem != nil {
+			return nil, problem
 		}
 	}
 	return &result, nil

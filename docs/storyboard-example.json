@@ -1,0 +1,25 @@
+{
+  "operations": [
+    {"op_id":"plan","type":"group.create","group_id":"letter-e01-plan","title":"《未寄出的信》第一集 · 导演方案与存档","position":{"x":0,"y":0},"size":{"width":480,"height":1190}},
+    {"op_id":"refs","type":"group.create","group_id":"letter-e01-refs","title":"第一集 · 角色、场景、道具与配音","position":{"x":560,"y":0},"size":{"width":560,"height":1190}},
+    {"op_id":"scene","type":"group.create","group_id":"letter-e01-sc01","title":"第一场 · 雨夜投递 · 2 镜 12 秒","position":{"x":1200,"y":0},"size":{"width":640,"height":1190}},
+    {"op_id":"director","type":"node.create","node_id":"letter-plan","kind":"text","group_id":"letter-e01-plan","title":"导演拍摄方案","text":"从送信人的手切到她的视线。前半段以雨声和冷色街灯制造悬念，后半段才露出信上的字。邮差始终在画面左侧。","position":{"x":40,"y":70},"size":{"width":400,"height":220}},
+    {"op_id":"inventory","type":"node.create","node_id":"letter-inventory","kind":"text","group_id":"letter-e01-plan","title":"全剧素材清单","text":"人物 R01 林宁，场景 L01 旧邮局，关键道具 P01 蓝信封，音色 V01 林宁。均为待确认草稿，无外部文件。","position":{"x":40,"y":340},"size":{"width":400,"height":200}},
+    {"op_id":"timing","type":"node.create","node_id":"letter-times","kind":"text","group_id":"letter-e01-plan","title":"分场、分段及视频时长总览","text":"第一场 00–12 秒。镜 01，00–05 秒，停步掏信。镜 02，05–12 秒，辨认笔迹，低声说话。","position":{"x":40,"y":590},"size":{"width":400,"height":200}},
+    {"op_id":"archive","type":"node.create","node_id":"letter-log","kind":"text","group_id":"letter-e01-plan","title":"分镜存档 · E01 SC01 v1","text":"交接检查项：S01 与 S02 的右手持信动作衔接，雨势不变，S02 仅林宁说话。保留原稿，改版另存 v2。","position":{"x":40,"y":840},"size":{"width":400,"height":225}},
+    {"op_id":"actor","type":"node.create","node_id":"letter-actor","kind":"image","group_id":"letter-e01-refs","title":"R01 林宁 · 人物造型","prompt":"成年女邮差，深蓝雨衣、黄色围巾，短发贴耳。正面、左右侧面和背面四视图，柔光，服装细节一致。","settings":{"model":"gpt-image-2"},"position":{"x":600,"y":70},"size":{"width":472,"height":235}},
+    {"op_id":"place","type":"node.create","node_id":"letter-place","kind":"image","group_id":"letter-e01-refs","title":"L01 旧邮局 · 场景","prompt":"雨夜旧邮局，左侧冷色路灯，右侧黄铜信箱，地面积水反射门廊暖光，街道空无一人。","settings":{"model":"gpt-image-2"},"position":{"x":600,"y":350},"size":{"width":472,"height":235}},
+    {"op_id":"prop","type":"node.create","node_id":"letter-prop","kind":"image","group_id":"letter-e01-refs","title":"P01 蓝信封 · 道具","prompt":"浅蓝纸信封，右上角一枚圆形邮戳，边缘有水滴，封口完整，展示正反两面。","settings":{"model":"gpt-image-2"},"position":{"x":600,"y":630},"size":{"width":472,"height":235}},
+    {"op_id":"voice","type":"node.create","node_id":"letter-voice","kind":"audio","group_id":"letter-e01-refs","title":"V01 林宁 · 待匹配音色","settings":{"audioCardMode":"tts","voiceText":"这是我的字。","audioInstructions":"低声，微停，带疑惑。"},"position":{"x":600,"y":910},"size":{"width":472,"height":165}},
+    {"op_id":"script","type":"node.create","node_id":"letter-script","kind":"text","group_id":"letter-e01-sc01","title":"剧本与台词","text":"外景，旧邮局，雨夜。林宁停在信箱前，从雨衣里掏出信，认出寄件人的笔迹。林宁（低声）：这是我的字。","position":{"x":1240,"y":70},"size":{"width":540,"height":200}},
+    {"op_id":"s01","type":"node.create","node_id":"letter-s01","kind":"video","group_id":"letter-e01-sc01","title":"S01 · 停步 · 5 秒","prompt":"中景平视跟拍，林宁从左向右走到邮局门廊，停在信箱前。右手掏出浅蓝信封，雨声由远及近。停在信封抬至胸前的一刻。无对白。","settings":{"model":"mhseedance-2.0-time","size":"16:9","vquality":"720p","seconds":5,"videoCardMode":"omni"},"position":{"x":1240,"y":335},"size":{"width":540,"height":304}},
+    {"op_id":"s02","type":"node.create","node_id":"letter-s02","kind":"video","group_id":"letter-e01-sc01","title":"S02 · 笔迹 · 7 秒","prompt":"承接右手持信动作。特写信封，焦点转到林宁的眼睛，路灯从画面左侧照入。她迟疑一秒，低声说「这是我的字」。说完停住，雨声延续。","settings":{"model":"mhseedance-2.0-time","size":"16:9","vquality":"720p","seconds":7,"videoCardMode":"omni"},"position":{"x":1240,"y":730},"size":{"width":540,"height":304}},
+    {"op_id":"r1","type":"connection.create","source_node_id":"letter-actor","target_node_id":"letter-s01"},
+    {"op_id":"l1","type":"connection.create","source_node_id":"letter-place","target_node_id":"letter-s01"},
+    {"op_id":"p1","type":"connection.create","source_node_id":"letter-prop","target_node_id":"letter-s01"},
+    {"op_id":"r2","type":"connection.create","source_node_id":"letter-actor","target_node_id":"letter-s02"},
+    {"op_id":"l2","type":"connection.create","source_node_id":"letter-place","target_node_id":"letter-s02"},
+    {"op_id":"p2","type":"connection.create","source_node_id":"letter-prop","target_node_id":"letter-s02"},
+    {"op_id":"v2","type":"connection.create","source_node_id":"letter-voice","target_node_id":"letter-s02"}
+  ]
+}
