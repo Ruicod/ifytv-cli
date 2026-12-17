@@ -227,8 +227,13 @@ func (c *client) paidMediaCommand(ctx context.Context, o options) (output, *fail
 				path = cliSwapPath + "/estimate"
 			}
 			problem = c.json(ctx, http.MethodPost, path, spec, "", true, &reply, http.StatusOK)
-			if problem == nil && !validPaidQuote(reply) {
-				problem = invalidPaidReply()
+			if problem == nil {
+				estimateOnly, valid := paidQuoteStatus(reply)
+				if !valid {
+					problem = invalidPaidReply()
+				} else if estimateOnly {
+					result.Status = "estimate_only"
+				}
 			}
 		}
 	case "dh create":
@@ -298,6 +303,8 @@ func (c *client) paidFailure(result *output, problem *failure) *failure {
 		problem.Message = "The site has not exposed digital human or inspiration commands to devices."
 	case problem.Code == "quote_changed" || problem.Code == "quote_expired" || problem.Code == "budget_exceeded":
 		problem.Message = "The price or inputs no longer match the approved estimate. Estimate again and ask the user before retrying."
+	case problem.Code == "budget_unverifiable":
+		problem.Message = "The billing service cannot guarantee the approved budget. No new task was booked. Keep the original request ID for any earlier task."
 	}
 	return problem
 }
@@ -337,16 +344,27 @@ func paidEstimateSpec(o options) (json.RawMessage, *failure) {
 	return data, nil
 }
 
-func validPaidQuote(reply json.RawMessage) bool {
+func paidQuoteStatus(reply json.RawMessage) (estimateOnly, valid bool) {
 	var body struct {
 		Quote *struct {
-			QuoteID  string `json:"quote_id"`
-			Currency string `json:"currency"`
-			MaxUnits *int64 `json:"max_units"`
+			QuoteID           string `json:"quote_id"`
+			Currency          string `json:"currency"`
+			MaxUnits          *int64 `json:"max_units"`
+			Executable        *bool  `json:"executable"`
+			UnavailableReason string `json:"unavailable_reason"`
 		} `json:"quote"`
 	}
-	return json.Unmarshal(reply, &body) == nil && body.Quote != nil && body.Quote.QuoteID != "" && len(body.Quote.QuoteID) <= 2048 &&
-		validBudgetCurrency(body.Quote.Currency) && body.Quote.MaxUnits != nil && *body.Quote.MaxUnits >= 0
+	if json.Unmarshal(reply, &body) != nil || body.Quote == nil {
+		return false, false
+	}
+	quote := body.Quote
+	if !validBudgetCurrency(quote.Currency) || (quote.MaxUnits != nil && *quote.MaxUnits < 0) {
+		return false, false
+	}
+	if quote.Executable != nil && !*quote.Executable {
+		return true, quote.QuoteID == "" && safeCode(quote.UnavailableReason) != ""
+	}
+	return false, quote.MaxUnits != nil && quote.QuoteID != "" && len(quote.QuoteID) <= 2048
 }
 
 func paidTaskState(reply json.RawMessage) Task {
@@ -896,7 +914,12 @@ func (c *client) fetchSiteFile(ctx context.Context, path, destination string) *f
 	if problem != nil {
 		return problem
 	}
-	resp, problem := c.send(req)
+	var resp *http.Response
+	problem = retrySiteRateLimit(ctx, func() *failure {
+		var attemptProblem *failure
+		resp, attemptProblem = c.send(req.Clone(ctx))
+		return attemptProblem
+	})
 	if problem != nil {
 		return problem
 	}

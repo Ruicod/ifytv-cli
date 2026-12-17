@@ -18,11 +18,12 @@ import (
 )
 
 type failure struct {
-	Code          string `json:"code"`
-	Message       string `json:"message"`
-	HTTPStatus    int    `json:"http_status,omitempty"`
-	retryAfter    time.Duration
-	invalidDevice bool
+	Code              string `json:"code"`
+	Message           string `json:"message"`
+	HTTPStatus        int    `json:"http_status,omitempty"`
+	RetryAfterSeconds int64  `json:"retry_after_seconds,omitempty"`
+	retryAfter        time.Duration
+	invalidDevice     bool
 }
 
 func fail(code, message string) *failure { return &failure{Code: code, Message: message} }
@@ -64,6 +65,7 @@ type output struct {
 	CanvasModelCatalog *canvasModelCatalog          `json:"canvas_model_catalog,omitempty"`
 	CanvasProjects     *canvasAgentProjectPage      `json:"canvas_projects,omitempty"`
 	CanvasAccess       *canvasAgentAccess           `json:"canvas_access,omitempty"`
+	Storyboard         *storyboardReport            `json:"storyboard,omitempty"`
 	CanvasEdit         *canvasAgentReceipt          `json:"canvas_edit,omitempty"`
 	CanvasUpload       *canvasAgentUpload           `json:"canvas_upload,omitempty"`
 	CanvasProject      *canvasAgentProjectChange    `json:"canvas_project,omitempty"`
@@ -198,6 +200,12 @@ func render(stdout, stderr io.Writer, result output, jsonMode bool, secrets ...s
 	}
 	if plan := result.EpisodePlan; plan != nil {
 		lines = append(lines, fmt.Sprintf("Episode plan %s v%d: %d shots and %d steps", plan.EpisodeID, plan.PlanVersion, plan.ShotCount, plan.StepCount))
+	} else if draft := result.Storyboard; draft != nil {
+		if result.CanvasEdit != nil {
+			lines = append(lines, fmt.Sprintf("Storyboard saved at revision %d. No generation requested.", result.CanvasEdit.Revision))
+		} else if result.Status == "ready" {
+			lines = append(lines, fmt.Sprintf("Checked permissions for %d draft operations. Nothing written.", draft.OperationCount))
+		}
 	} else if result.Status == "ready" {
 		lines = append(lines, "Episode export tools are ready.")
 	}
@@ -269,7 +277,9 @@ func render(stdout, stderr io.Writer, result output, jsonMode bool, secrets ...s
 			lines = append(lines, "The site did not confirm a total upper bound.")
 		}
 	}
-	if result.RequestID != "" {
+	if result.RequestID != "" && result.Storyboard != nil {
+		lines = append(lines, "Storyboard request ID "+result.RequestID)
+	} else if result.RequestID != "" {
 		lines = append(lines, "Episode request ID "+result.RequestID)
 	}
 	if result.Workspaces != nil {

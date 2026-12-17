@@ -14,8 +14,8 @@ var version = "dev"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	if len(os.Args) == 2 && os.Args[1] == "mcp" {
-		err := ifytvcli.ServeMCP(ctx, os.Stdin, os.Stdout, version)
+	if len(os.Args) >= 2 && os.Args[1] == "mcp" {
+		err := ifytvcli.ServeMCP(ctx, os.Stdin, os.Stdout, version, os.Args[2:]...)
 		stop()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "IFYTV MCP session ended:", err)

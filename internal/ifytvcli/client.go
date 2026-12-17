@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,7 +19,7 @@ import (
 	"unicode"
 )
 
-const defaultSite = "https://video.fastaitoken.com"
+const defaultSite = "https://www.ifytv.cn"
 const maxJSONBytes = 4 << 20
 
 type client struct {
@@ -150,6 +151,9 @@ func (c *client) send(req *http.Request) (*http.Response, *failure) {
 			code = "http_error"
 		}
 		problem := &failure{Code: code, Message: httpMessage(resp.StatusCode), HTTPStatus: resp.StatusCode, retryAfter: retryDelay(resp.Header.Get("Retry-After"))}
+		if resp.StatusCode == http.StatusTooManyRequests && problem.retryAfter > 0 {
+			problem.RetryAfterSeconds = int64((problem.retryAfter-1)/time.Second) + 1
+		}
 		// A download may finish on a CDN. Only the credentialed site itself
 		// can declare this machine's saved device session invalid.
 		problem.invalidDevice = resp.StatusCode == 401 && code == "device_unauthorized" && c.key != "" &&
@@ -213,6 +217,40 @@ func readJSON(r io.Reader, target any) *failure {
 }
 
 func (c *client) json(ctx context.Context, method, path string, payload []byte, key string, auth bool, target any, acceptedStatus ...int) *failure {
+	send := func() *failure {
+		return c.jsonOnce(ctx, method, path, payload, key, auth, target, acceptedStatus...)
+	}
+	cliRead := method == http.MethodGet && strings.HasPrefix(path, "/api/v1/cli/")
+	keyedEdit := method == http.MethodPost && key != "" &&
+		strings.HasPrefix(path, "/api/v1/cli/projects/") && strings.HasSuffix(path, "/operations")
+	if cliRead || keyedEdit {
+		// An edit replay uses the original revision, bytes and request key.
+		return retrySiteRateLimit(ctx, send)
+	}
+	return send()
+}
+
+func retrySiteRateLimit(ctx context.Context, send func() *failure) *failure {
+	const maxRetries = 3
+	const maxWait = 30 * time.Second
+	delay := time.Second
+	for retries := 0; ; retries++ {
+		problem := send()
+		if problem == nil || problem.HTTPStatus != http.StatusTooManyRequests || !problem.retryable() || retries == maxRetries {
+			return problem
+		}
+		wait := max(delay+rand.N(delay/4), problem.retryAfter)
+		if wait > maxWait {
+			return problem
+		}
+		if interrupted := pause(ctx, wait); interrupted != nil {
+			return interrupted
+		}
+		delay *= 2
+	}
+}
+
+func (c *client) jsonOnce(ctx context.Context, method, path string, payload []byte, key string, auth bool, target any, acceptedStatus ...int) *failure {
 	req, problem := c.request(ctx, method, path, bytes.NewReader(payload), auth)
 	if problem != nil {
 		return problem
@@ -248,6 +286,9 @@ func (c *client) models(ctx context.Context) ([]capability, *failure) {
 		Models []capability `json:"models"`
 	}
 	if problem := c.json(ctx, "GET", "/api/v1/models", nil, "", false, &catalog); problem != nil {
+		if problem.HTTPStatus == http.StatusNotFound && c.base.String() == defaultSite {
+			problem.Message = "Use ifytv canvas models --json for the IFYTV canvas catalog. Set IFYTV_BASE_URL to the original site for legacy video commands."
+		}
 		return nil, problem
 	}
 	if catalog.Models == nil {

@@ -2,6 +2,7 @@ package ifytvcli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -33,6 +34,7 @@ ifytv canvas inspect --project UUID|URL --authorization-id ID [--out FILE] [--js
 ifytv canvas fetch --project UUID|URL --asset UUID --out FILE --authorization-id ID [--json]
 ifytv canvas list [--workspace TEAM_UUID] [--query TEXT] [--cursor CURSOR] --authorization-id ID [--json]
 ifytv canvas access --project UUID|URL --authorization-id ID [--json]
+ifytv canvas storyboard --project UUID|URL --revision N --spec FILE --authorization-id ID [--apply --request-id UUID] [--json]
 ifytv canvas edit --project UUID|URL --revision N --spec FILE --request-id UUID --authorization-id ID [--json]
 ifytv canvas edit-status --project UUID|URL --request-id UUID --authorization-id ID [--json]
 ifytv canvas upload --project UUID|URL --file FILE --authorization-id ID [--json]
@@ -76,8 +78,8 @@ ifytv canvas share-update --project UUID|URL --share-id UUID [--allow-copy true|
 ifytv canvas share-revoke --project UUID|URL --share-id UUID --authorization-id ID [--json]
 ifytv canvas share-copy --token TOKEN|LINK --request-id UUID [--workspace personal|TEAM_UUID] [--title TEXT] --authorization-id ID [--json]
 ifytv canvas purge --project UUID|URL --revision N --confirm-title TITLE --authorization-id ID [--json]
-ifytv canvas douyin-publish --project UUID|URL --asset UUID --title TEXT [--desc TEXT] [--visibility 0|1|2] [--allow-download true|false] --authorization-id ID [--json]
-ifytv canvas douyin-status --project UUID|URL --publish-id N --authorization-id ID [--json]
+ifytv canvas douyin-publish --project UUID|URL --asset UUID --title TEXT --request-id UUID [--desc TEXT] [--visibility 0|1|2] [--allow-download true|false] --authorization-id ID [--json]
+ifytv canvas douyin-status --project UUID|URL (--publish-id N | --request-id UUID) --authorization-id ID [--json]
 ifytv video create --spec FILE --run NAME [--project UUID|URL|auto] [--workspace personal|TEAM_UUID] [--no-canvas] [--json]
 ifytv video create --spec FILE --run NAME --project UUID|URL --revision N [--node ID] --authorization-id ID [--json]
 ifytv video status (--run NAME | --task UUID) [--json]
@@ -140,13 +142,17 @@ ifytv workflow share --workflow ID [--email ADDRESS]... [--remove SHARE_UUID] --
 ifytv workflow asset --asset asset_UUID --out FILE --authorization-id ID [--json]
 ifytv workflow apply --workflow ID --project UUID|URL --revision N --request-id UUID [--x N --y N] --authorization-id ID [--json]
 ifytv mcp
+ifytv mcp --storyboard --project UUID|URL --authorization-id ID
 ifytv --version
 
 Install copies this executable and its Agent Skill for the current user.
 The default installs the Skill for Codex, Claude Code and other detected Agents.
 IFYTV_INSTALL_HOME selects a portable installation without changing PATH.
 Sign in with ifytv auth login, open the printed link, then run ifytv auth wait.
-IFYTV_API_KEY overrides the saved login. IFYTV_BASE_URL selects the site.
+Canvas storyboard checks draft permissions by default. Use --apply to add cards without generation.
+MCP storyboard only pushes new drafts to the specified project. It cannot change existing cards.
+IFYTV_API_KEY overrides the saved login.
+The default site is ` + defaultSite + `. IFYTV_BASE_URL selects another site.
 Use --authorization-id ID on video, canvas and media commands to require one specific device approval.
 New runs use My Canvases in the signed-in account's personal cloud by default.
 Use --project URL or UUID to reuse a cloud canvas. Use --workspace TEAM_UUID
@@ -260,7 +266,7 @@ func parseArgs(args []string) (options, *failure) {
 	case "auth wait", "video create", "video status", "video wait", "video download", "canvas import", "canvas create", "canvas workspaces", "canvas inspect", "canvas fetch", "media capabilities", "media generate", "media fetch", "media publish",
 		"episode plan", "episode status", "episode quote", "episode resume", "episode validate", "episode revise", "episode review", "episode events", "episode render-status",
 		"capabilities search", "capabilities get", "library list", "library save", "library attach",
-		"canvas list", "canvas access", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status", "canvas rename", "canvas trash", "account usage", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes",
+		"canvas list", "canvas access", "canvas storyboard", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status", "canvas rename", "canvas trash", "account usage", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes",
 		"canvas visibility", "canvas members", "canvas member-add", "canvas member-remove", "canvas shares", "canvas share-create", "canvas share-update", "canvas share-revoke", "canvas share-copy", "canvas purge", "canvas douyin-publish", "canvas douyin-status", "canvas analyze":
 		f.Func("authorization-id", "", func(id string) error {
 			if !validRunScope(id) || (o.authorizationID != "" && o.authorizationID != id) {
@@ -285,6 +291,8 @@ func parseArgs(args []string) (options, *failure) {
 		o.command = "help"
 	case "--version", "models", "canvas models", "auth login", "auth status", "auth logout", "canvas workspaces", "media capabilities", "episode check":
 	case "canvas access", "account usage":
+	case "canvas storyboard":
+		addCanvasAgentFlags(f, &o)
 	case "canvas rename", "canvas trash", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes", "canvas list", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status", "canvas analyze":
 		addCanvasAgentFlags(f, &o)
 	case "canvas visibility", "canvas members", "canvas member-add", "canvas member-remove", "canvas shares", "canvas share-create", "canvas share-update", "canvas share-revoke", "canvas share-copy", "canvas purge", "canvas douyin-publish", "canvas douyin-status":
@@ -366,7 +374,7 @@ func parseArgs(args []string) (options, *failure) {
 		return o, fail("usage", "Supply --authorization-id ID from this browser approval.")
 	}
 	switch o.command {
-	case "canvas list", "canvas access", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status", "canvas rename", "canvas trash", "account usage", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes", "canvas analyze":
+	case "canvas list", "canvas access", "canvas storyboard", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status", "canvas rename", "canvas trash", "account usage", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes", "canvas analyze":
 		if problem := validateCanvasAgentOptions(&o); problem != nil {
 			return o, problem
 		}
@@ -484,6 +492,11 @@ func parseArgs(args []string) (options, *failure) {
 
 // Execute runs one command and returns its process exit status.
 func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, version string) int {
+	return executeWithStoryboardSpec(ctx, args, stdout, stderr, version, nil)
+}
+
+// The storyboard MCP tool supplies inline data. It cannot choose a path on the host.
+func executeWithStoryboardSpec(ctx context.Context, args []string, stdout, stderr io.Writer, version string, spec json.RawMessage) int {
 	var jsonMode bool
 	var rest []string
 	for _, arg := range args {
@@ -494,6 +507,13 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, versi
 		}
 	}
 	o, problem := parseArgs(rest)
+	if problem == nil && spec != nil {
+		if o.command != "canvas storyboard" || o.spec != "-" {
+			problem = fail("usage", "Inline drafts are only accepted by canvas storyboard.")
+		} else {
+			o.agentCanvas.storyboardSpec = spec
+		}
+	}
 	var secrets []string
 	var result output
 	if problem == nil {
@@ -662,7 +682,7 @@ func (c *client) execute(ctx context.Context, o options) (output, *failure) {
 		detail, problem := c.readCapabilityCatalog(ctx, o, o.catalog)
 		result.Capability = detail
 		return result, problem
-	case "canvas list", "canvas access", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status", "canvas rename", "canvas trash", "account usage", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes", "canvas analyze":
+	case "canvas list", "canvas access", "canvas storyboard", "canvas edit", "canvas edit-status", "canvas upload", "canvas quote", "canvas generate", "canvas run-status", "canvas rename", "canvas trash", "account usage", "canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes", "canvas analyze":
 		return c.canvasAgentCommand(ctx, o)
 	case "canvas visibility", "canvas members", "canvas member-add", "canvas member-remove", "canvas shares", "canvas share-create", "canvas share-update", "canvas share-revoke", "canvas share-copy", "canvas purge", "canvas douyin-publish", "canvas douyin-status":
 		return c.canvasShareCommand(ctx, o)

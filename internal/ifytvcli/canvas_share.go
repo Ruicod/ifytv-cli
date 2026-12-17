@@ -94,12 +94,14 @@ func addCanvasShareFlags(f *flag.FlagSet, o *options) {
 		f.StringVar(&s.confirmTitle, "confirm-title", "", "")
 		addRevisionFlag(f, o)
 	case "canvas douyin-publish":
+		f.StringVar(&o.production.requestID, "request-id", "", "")
 		f.StringVar(&s.assetID, "asset", "", "")
 		f.StringVar(&s.title, "title", "", "")
 		f.StringVar(&s.desc, "desc", "", "")
 		f.IntVar(&s.douyinVisibility, "visibility", 1, "")
 		bool3("allow-download", &s.allowDownload)
 	case "canvas douyin-status":
+		f.StringVar(&o.production.requestID, "request-id", "", "")
 		uintFlag("publish-id", &s.publishID)
 	}
 }
@@ -161,13 +163,15 @@ func validateCanvasShareOptions(o *options) *failure {
 	case "canvas douyin-publish":
 		s.assetID = strings.ToLower(s.assetID)
 		s.title, s.desc = strings.TrimSpace(s.title), strings.TrimSpace(s.desc)
-		if !validUUID(s.assetID) || s.title == "" || len([]rune(s.title)) > 20 || !validProductionText(s.title, 256) ||
+		o.production.requestID = strings.ToLower(o.production.requestID)
+		if !validUUID(o.production.requestID) || !validUUID(s.assetID) || s.title == "" || len([]rune(s.title)) > 20 || !validProductionText(s.title, 256) ||
 			(s.desc != "" && !validProductionText(s.desc, 8192)) || s.douyinVisibility < 0 || s.douyinVisibility > 2 {
-			return fail("usage", "Canvas douyin-publish requires --asset UUID (a video on this canvas), --title of 1-20 characters, optional --desc and --visibility 0|1|2.")
+			return fail("usage", "Canvas douyin-publish requires --request-id UUID, --asset UUID and --title of 1-20 characters. Keep the request ID to recover the publication.")
 		}
 	case "canvas douyin-status":
-		if s.publishID == 0 {
-			return fail("usage", "Canvas douyin-status requires --publish-id N.")
+		o.production.requestID = strings.ToLower(o.production.requestID)
+		if (s.publishID == 0) == (o.production.requestID == "") || (o.production.requestID != "" && !validUUID(o.production.requestID)) {
+			return fail("usage", "Canvas douyin-status requires exactly one of --publish-id N or --request-id UUID.")
 		}
 	}
 	return nil
@@ -343,7 +347,7 @@ func (c *client) canvasShareCommand(ctx context.Context, o options) (output, *fa
 		}
 		result.CanvasShare, result.Status = map[string]any{"share_id": s.shareID, "revoked": true}, "succeeded"
 	case "canvas share-copy":
-		payload := map[string]string{}
+		payload := map[string]string{"share_token": s.token}
 		if o.workspace != "" && o.workspace != personalWorkspaceKind {
 			payload["workspace_id"] = o.workspace
 		}
@@ -355,7 +359,7 @@ func (c *client) canvasShareCommand(ctx context.Context, o options) (output, *fa
 			WorkspaceID   string `json:"workspace_id"`
 			WorkspaceKind string `json:"workspace_kind"`
 		}
-		if problem := call(http.MethodPost, "/api/v1/cli/shares/"+s.token+"/copy", payload, o.production.requestID, &out, http.StatusCreated, http.StatusOK); problem != nil {
+		if problem := call(http.MethodPost, "/api/v1/cli/shares/copy", payload, o.production.requestID, &out, http.StatusCreated, http.StatusOK); problem != nil {
 			return result, problem
 		}
 		out.ProjectID = strings.ToLower(out.ProjectID)
@@ -385,20 +389,29 @@ func (c *client) canvasShareCommand(ctx context.Context, o options) (output, *fa
 	case "canvas douyin-publish", "canvas douyin-status":
 		var out canvasDouyinPublish
 		var problem *failure
+		publications := project + "/douyin/publishes"
 		if o.command == "canvas douyin-publish" {
 			payload := map[string]any{"asset_id": s.assetID, "title": s.title, "desc": s.desc, "visibility": s.douyinVisibility}
 			if s.allowDownload != "" {
 				payload["allow_download"] = s.allowDownload == "true"
 			}
-			problem = call(http.MethodPost, project+"/douyin/publishes", payload, "", &out, http.StatusAccepted)
+			problem = call(http.MethodPost, publications, payload, o.production.requestID, &out, http.StatusAccepted)
+			if problem != nil && (problem.HTTPStatus >= 500 || problem.Code == "network_error" || problem.Code == "timeout" || problem.Code == "canceled" || problem.Code == "invalid_response") {
+				result.Status = "uncertain"
+				problem.Code = "douyin_publish_uncertain"
+				problem.Message = "Check canvas douyin-status with the original --request-id before submitting anything again."
+			}
+		} else if s.publishID != 0 {
+			problem = call(http.MethodGet, publications+"/"+strconv.FormatUint(s.publishID, 10), nil, "", &out, http.StatusOK)
 		} else {
-			problem = call(http.MethodGet, project+"/douyin/publishes/"+strconv.FormatUint(s.publishID, 10), nil, "", &out, http.StatusOK)
+			path := publications + "?" + url.Values{"request_id": {o.production.requestID}}.Encode()
+			problem = call(http.MethodGet, path, nil, "", &out, http.StatusOK)
 		}
 		if problem != nil {
 			return result, problem
 		}
 		switch out.Status {
-		case "publishing", "success", "failed":
+		case "publishing", "success", "failed", "uncertain":
 		default:
 			return result, invalidCanvasAgentReply()
 		}

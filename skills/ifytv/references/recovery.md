@@ -50,13 +50,14 @@ ifytv video wait --task "$TASK" --authorization-id "$AUTH" --json
 | `legacy_team_confirmation_required`、`canvas_creation_unavailable`、`canvas_read_unavailable`、`media_capability_unavailable`、明确缺路由的 HTTP 404 | 保留目标和记录。确认旧团队后才继续该团队。说明具体未开通的能力。有其他可交付结果时继续。旧版 `http_error` 配 404 还需区分旧路由、资源与账号。 |
 | HTTP 402 / `insufficient_balance`、`workspace_quota_exceeded`、`canvas_asset_daily_limit`、HTTP 507 | 暂停受影响的建单或写入。说明余额、项目额度、当日上传或存储问题。模型已出片时保留任务；空间恢复后补同一卡的保存或重放同一发布。不可用新生成解决保存配额。 |
 | `task_failed`、`media_task_failed` | 看顶层 `error_code` 并记录终止状态。先修复原因、核对其他片段和预算。仅确认允许再次生成时创建单项新尝试。上游失败原因无法查实则标未验证。 |
-| `timeout`、`canceled`、`network_error`、HTTP 429/502/503/504 | 超时只表示客户等待结束。按原 ID/运行去查后再决定、遵守 `Retry-After`（CLI 内部可处理）。有界等待耗尽则交回可续办记录。 |
+| HTTP 429 | CLI 在同次命令内对画布快照等 JSON 读取、灵感关键帧读取和带请求键的画布编辑批次做有界退避，遵守 `Retry-After`。命令仍返回 429 时，按 `error.retry_after_seconds` 等待，缺字段时逐步延长间隔。恢复写入前先按原请求键查回执，继续用原请求键、修订和规格。 |
+| `timeout`、`canceled`、`network_error`、HTTP 502/503/504 | 按原 ID 或运行名查询任务与回执，确认状态后续做。等待耗尽时交回可续办记录。 |
 | `invalid_spec`、`invalid_reference`、`missing_reference`、HTTP 413、`invalid_download` | 说明对应素材、格式、尺寸、解码、时长或校验问题；修复下载仅重新取原成品。规格已提交或未知时保留原字节，查清以前的请求再改。 |
 | `canvas_snapshot_changed`、`canvas_revision_changed`、`canvas_node_not_resumable`、`canvas_reference_expired` | 重读原画布。区分他人已开始、先前请求已受理或服务端明确拒绝。确认没建单才能换版本；暂存到期按原资产重新抓取。 |
 | `canvas_version_not_found`、`canvas_comment_not_found` | 版本或批注不存在或不属于该画布。重读 `canvas versions` 或 `canvas comments` 后按真实 ID 再试。 |
 | `canvas_agent_unavailable`、`canvas_operation_invalid`、`canvas_operation_not_found`、`canvas_operation_not_undoable` | 第一项表示站点未开放卡片操作，保留原画布并说明。第二项按操作表修正字段、引用或删除顺序后用新 UUID 提交。第三项表示该 UUID 没有受理记录，可用原内容重发。第四项表示那次编辑没有实际改动或已不能撤销，重读快照后用正向操作修正。 |
 | `canvas_node_busy`、`canvas_node_locked`、`node_edit_locked`、`canvas_node_not_resumable` | 卡片有在途任务、被协作者编辑，或视频卡已有结果和选片。等待或续查原任务。视频卡已有成片时另建一张视频卡生成，保留原卡。 |
-| `forbidden`、`media_authorization_required` | 设备批准时没有勾选对应范围。说明缺的是编辑、挂素材、移入回收站还是图片与配音生成，用户同意后注销并重新登录批准。`canvas trash` 另要求账号对该画布有管理权限。 |
+| `forbidden`、`media_authorization_required` | 核对项目角色和设备权限，说明缺的是编辑、挂素材、移入回收站还是图片与配音生成。仅当设备范围确实不足且用户同意时才重新登录。`canvas trash` 另要求账号对该画布有管理权限。 |
 | `quote_expired`、`quote_changed`、`budget_exceeded`、`budget_unverifiable`、`node_generation_unavailable`、`canvas_node_run_failed` | 过期或画布已变时重读快照并重新报价。超出批准额度时请用户确认新上限。无法给出可强制上限或该卡类型不支持生成时暂停该卡。运行失败看 `error_code`，获准后在同卡或新空卡用新 UUID 再试。 |
 | `idempotency_conflict`、`run_conflict`、`run_project_conflict` | 查原规格、原项目、原素材摘要与回执。禁止盲换键。 |
 | `episode_request_uncertain`、`episode_request_rejected`、`episode_request_not_saved` | 用原请求 ID 和动作做只读查询。`--replay` 需要同设备保存的请求与原授权。明确封闭未受理的键才根据原计划、预算和授权决定新的动作。 |

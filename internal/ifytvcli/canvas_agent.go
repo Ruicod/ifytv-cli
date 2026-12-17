@@ -26,11 +26,13 @@ type canvasAgentOptions struct {
 	versionID, commentID, resolved string
 	afterRevision                  uint64
 	changeLimit                    int
+	storyboardSpec                 json.RawMessage
+	apply                          bool
 }
 
 func isCanvasAgentCommand(command string) bool {
 	switch command {
-	case "canvas list", "canvas access", "canvas edit", "canvas edit-status", "canvas upload",
+	case "canvas list", "canvas access", "canvas storyboard", "canvas edit", "canvas edit-status", "canvas upload",
 		"canvas quote", "canvas generate", "canvas run-status", "canvas rename", "canvas trash", "account usage",
 		"canvas versions", "canvas restore", "canvas comments", "canvas comment", "canvas comment-resolve", "canvas changes",
 		"canvas analyze":
@@ -54,10 +56,13 @@ func addCanvasAgentFlags(f *flag.FlagSet, o *options) {
 	case "canvas list":
 		f.StringVar(&o.agentCanvas.query, "query", "", "")
 		f.StringVar(&o.agentCanvas.cursor, "cursor", "", "")
-	case "canvas edit":
+	case "canvas edit", "canvas storyboard":
 		f.StringVar(&o.spec, "spec", "", "")
 		f.StringVar(&p.requestID, "request-id", "", "")
 		addRevisionFlag(f, o)
+		if o.command == "canvas storyboard" {
+			f.BoolVar(&o.agentCanvas.apply, "apply", false, "")
+		}
 	case "canvas edit-status":
 		f.StringVar(&p.requestID, "request-id", "", "")
 	case "canvas rename":
@@ -147,6 +152,10 @@ func validateCanvasAgentOptions(o *options) *failure {
 	}
 	o.project = project
 	switch o.command {
+	case "canvas storyboard":
+		if o.spec == "" || o.revision == 0 || o.agentCanvas.apply != (p.requestID != "") {
+			return fail("usage", "Canvas storyboard requires --spec FILE and --revision N. Supply --apply and --request-id UUID together only when writing drafts.")
+		}
 	case "canvas edit":
 		if o.spec == "" || o.revision == 0 || p.requestID == "" {
 			return fail("usage", "Canvas edit requires --spec FILE, --revision N and --request-id UUID.")
@@ -223,6 +232,8 @@ type canvasAgentPermissions struct {
 	Manage         bool     `json:"manage"`
 	Share          bool     `json:"share"`
 	Purge          bool     `json:"purge"`
+	AssetLibrary   *bool    `json:"asset_library,omitempty"`
+	Workflows      *bool    `json:"workflows,omitempty"`
 	RunMedia       []string `json:"run_media"`
 	OperationTypes []string `json:"operation_types"`
 }
@@ -459,25 +470,10 @@ func (c *client) canvasAgentCommand(ctx context.Context, o options) (output, *fa
 	switch o.command {
 	case "canvas list":
 		return c.listCanvasAgentProjects(ctx, o, result)
+	case "canvas storyboard":
+		return c.storyboard(ctx, o, result, project)
 	case "canvas access":
-		var access canvasAgentAccess
-		if problem := c.json(ctx, http.MethodGet, project+"/access", nil, "", true, &access, http.StatusOK); problem != nil {
-			return result, c.canvasAgentFailure(&result, problem)
-		}
-		perms := access.Permissions
-		if !strings.EqualFold(access.ProjectID, o.project) || access.Contract != canvasAgentContract || access.Revision == 0 ||
-			perms.Read == nil || perms.Edit == nil || perms.Attach == nil || perms.RunMedia == nil || perms.OperationTypes == nil ||
-			!validCanvasAgentCodes(perms.RunMedia) || !validCanvasAgentCodes(perms.OperationTypes) {
-			return result, invalidCanvasAgentReply()
-		}
-		for _, denied := range access.Denied {
-			if safeCode(denied.Action) == "" || safeCode(denied.Code) == "" {
-				return result, invalidCanvasAgentReply()
-			}
-		}
-		access.ProjectID = o.project
-		result.CanvasAccess = &access
-		return result, nil
+		return c.readCanvasAccess(ctx, o, result, project)
 	case "account usage":
 		var usage canvasAgentUsage
 		if problem := c.json(ctx, http.MethodGet, "/api/v1/cli/account/usage", nil, "", true, &usage, http.StatusOK); problem != nil {
@@ -619,6 +615,27 @@ func (c *client) canvasAgentCommand(ctx context.Context, o options) (output, *fa
 	return c.generateCanvasNode(ctx, o, result, project+"/nodes/"+url.PathEscape(o.node))
 }
 
+func (c *client) readCanvasAccess(ctx context.Context, o options, result output, project string) (output, *failure) {
+	var access canvasAgentAccess
+	if problem := c.json(ctx, http.MethodGet, project+"/access", nil, "", true, &access, http.StatusOK); problem != nil {
+		return result, c.canvasAgentFailure(&result, problem)
+	}
+	perms := access.Permissions
+	if !strings.EqualFold(access.ProjectID, o.project) || access.Contract != canvasAgentContract || access.Revision == 0 ||
+		perms.Read == nil || perms.Edit == nil || perms.Attach == nil || perms.RunMedia == nil || perms.OperationTypes == nil ||
+		!validCanvasAgentCodes(perms.RunMedia) || !validCanvasAgentCodes(perms.OperationTypes) {
+		return result, invalidCanvasAgentReply()
+	}
+	for _, denied := range access.Denied {
+		if safeCode(denied.Action) == "" || safeCode(denied.Code) == "" {
+			return result, invalidCanvasAgentReply()
+		}
+	}
+	access.ProjectID = o.project
+	result.CanvasAccess = &access
+	return result, nil
+}
+
 func validCanvasAgentCodes(values []string) bool {
 	seen := make(map[string]bool, len(values))
 	for _, value := range values {
@@ -669,11 +686,15 @@ func (c *client) listCanvasAgentProjects(ctx context.Context, o options, result 
 // readCanvasOperations returns the operations array exactly as authored, so
 // repeating the command with the same file and revision replays the same bytes.
 func readCanvasOperations(path string) (json.RawMessage, *failure) {
-	invalid := fail("invalid_canvas_operations", "Use {\"operations\":[...]} with 1 to 64 operations, each with a unique op_id and a type.")
 	raw, problem := readWorkflowSpec(path, "invalid_canvas_operations")
 	if problem != nil {
 		return nil, problem
 	}
+	return parseCanvasOperations(raw)
+}
+
+func parseCanvasOperations(raw json.RawMessage) (json.RawMessage, *failure) {
+	invalid := fail("invalid_canvas_operations", "Use {\"operations\":[...]} with 1 to 64 operations, each with a unique op_id and a type.")
 	fields, ok := mcpFields(raw)
 	if !ok || len(fields) != 1 {
 		return nil, invalid
@@ -698,17 +719,38 @@ func readCanvasOperations(path string) (json.RawMessage, *failure) {
 }
 
 func (c *client) editCanvas(ctx context.Context, o options, result output, path string) (output, *failure) {
+	if o.command == "canvas edit-status" {
+		return c.canvasEditReceipt(ctx, o, result, path, nil, true)
+	}
+	operations, problem := readCanvasOperations(o.spec)
+	if problem != nil {
+		return result, problem
+	}
+	return c.canvasEditReceipt(ctx, o, result, path, operations, false)
+}
+
+// Keep the exact checked operations in memory through submission and recovery.
+func (c *client) canvasEditReceipt(ctx context.Context, o options, result output, path string, operations json.RawMessage, lookup bool) (output, *failure) {
 	key := o.production.requestID
 	var receipt canvasAgentReceipt
-	var expected map[string]bool
-	if o.command == "canvas edit-status" {
+	var body []byte
+	if operations != nil {
+		body = encodeCanvasEdit(o.revision, operations)
+	}
+	if lookup {
 		if problem := c.json(ctx, http.MethodGet, path+"/"+key, nil, "", true, &receipt, http.StatusOK); problem != nil {
+			if operations != nil && problem.Code == "canvas_operation_not_found" {
+				return result, storyboardRevisionChanged()
+			}
 			return result, c.canvasAgentFailure(&result, problem)
 		}
-	} else {
-		operations, problem := readCanvasOperations(o.spec)
-		if problem != nil {
-			return result, problem
+	} else if problem := c.json(ctx, http.MethodPost, path, body, key, true, &receipt, http.StatusOK, http.StatusCreated); problem != nil {
+		return result, c.canvasAgentFailure(&result, problem)
+	}
+	var expected map[string]bool
+	if operations != nil {
+		if result.Storyboard != nil && (lookup || receipt.RequestSHA256 != "") && receipt.RequestSHA256 != digest(body) {
+			return result, fail("idempotency_conflict", "Cannot verify the same storyboard under this request ID. Inspect the canvas before continuing.")
 		}
 		var rows []struct {
 			OpID string `json:"op_id"`
@@ -717,10 +759,6 @@ func (c *client) editCanvas(ctx context.Context, o options, result output, path 
 		expected = make(map[string]bool, len(rows))
 		for _, row := range rows {
 			expected[row.OpID] = true
-		}
-		body := encodeCanvasEdit(o.revision, operations)
-		if problem := c.json(ctx, http.MethodPost, path, body, key, true, &receipt, http.StatusOK, http.StatusCreated); problem != nil {
-			return result, c.canvasAgentFailure(&result, problem)
 		}
 		if len(receipt.Results) != len(expected) || receipt.Revision < o.revision {
 			return result, invalidCanvasAgentReply()

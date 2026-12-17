@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const snapshotTestPath = "/api/v1/cli/projects/" + projectID + "/snapshot"
@@ -47,6 +48,46 @@ func snapshotTestRender(t *testing.T, result output) map[string]json.RawMessage 
 		t.Fatal(err)
 	}
 	return snapshotTestJSON(t, buf.Bytes())
+}
+
+func TestCanvasInspectRetriesRateLimitedPage(t *testing.T) {
+	const cursor = "same-page+cursor"
+	var requests atomic.Int32
+	var limitedAt atomic.Int64
+	c := productionTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != snapshotTestPath {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+		}
+		switch requests.Add(1) {
+		case 1:
+			if r.URL.RawQuery != "" {
+				t.Errorf("unexpected first cursor: %q", r.URL.RawQuery)
+			}
+			jsonReply(w, http.StatusOK, snapshotTestPage(42, true, "[]", `[{"id":"first","kind":"text"}]`, "[]", cursor))
+		case 2, 3:
+			if r.URL.Query().Get("cursor") != cursor {
+				t.Errorf("retry used a different cursor: %q", r.URL.RawQuery)
+			}
+			if requests.Load() == 2 {
+				limitedAt.Store(time.Now().UnixNano())
+				w.Header().Set("Retry-After", "2")
+				jsonReply(w, http.StatusTooManyRequests, `{"error":{"code":"rate_limit_exceeded"}}`)
+				return
+			}
+			if time.Since(time.Unix(0, limitedAt.Load())) < 2*time.Second {
+				t.Error("retried the page before Retry-After")
+			}
+			jsonReply(w, http.StatusOK, snapshotTestPage(42, true, "[]", `[{"id":"second","kind":"text"}]`, "[]", ""))
+		default:
+			t.Error("unexpected extra snapshot request")
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result, problem := c.execute(ctx, snapshotTestOptions())
+	if problem != nil || result.Canvas == nil || len(result.Canvas.Nodes) != 2 || requests.Load() != 3 {
+		t.Fatalf("snapshot=%+v failure=%+v requests=%d", result.Canvas, problem, requests.Load())
+	}
 }
 
 func TestCanvasInspectAssemblesReadOnlySnapshot(t *testing.T) {

@@ -60,6 +60,8 @@ type mcpPendingCall struct {
 type mcpSession struct {
 	out     io.Writer
 	version string
+	tools   []mcpTool
+	pinned  bool
 
 	legacyVersion string
 	legacyReady   bool
@@ -75,11 +77,18 @@ type mcpSession struct {
 
 // ServeMCP runs IFYTV's optional, newline-delimited stdio protocol. The caller
 // owns the streams and decides how to report I/O errors.
-func ServeMCP(ctx context.Context, input io.Reader, output io.Writer, version string) error {
+func ServeMCP(ctx context.Context, input io.Reader, output io.Writer, version string, args ...string) error {
 	if version == "" {
 		version = "dev"
 	}
-	session := mcpSession{out: output, version: version, calls: make(map[string]*mcpPendingCall)}
+	session := mcpSession{out: output, version: version, tools: mcpTools(), calls: make(map[string]*mcpPendingCall)}
+	if len(args) != 0 {
+		tools, err := storyboardMCPTools(args)
+		if err != nil {
+			return err
+		}
+		session.tools, session.pinned = tools, true
+	}
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 4096), mcpMaxMessageBytes)
 	for ctx.Err() == nil && scanner.Scan() {
@@ -177,7 +186,7 @@ func (s *mcpSession) handleLine(ctx context.Context, line []byte) error {
 		if len(params) != 0 {
 			return s.invalidParams(id)
 		}
-		return s.sendResult(id, modern, map[string]any{"tools": mcpToolsList()})
+		return s.sendResult(id, modern, map[string]any{"tools": mcpToolsList(s.tools)})
 	case "tools/call":
 		return s.callTool(ctx, id, key, modern, params)
 	default:
@@ -401,12 +410,11 @@ func mcpTools() []mcpTool {
 	}
 }
 
-func mcpToolsList() []map[string]any {
-	tools := mcpTools()
+func mcpToolsList(tools []mcpTool) []map[string]any {
 	out := make([]map[string]any, 0, len(tools))
 	for _, tool := range tools {
 		properties := make(map[string]any, len(tool.arguments))
-		var required []string
+		required := []string{}
 		for _, arg := range tool.arguments {
 			properties[arg.name] = arg.schema()
 			if arg.required {
@@ -414,8 +422,10 @@ func mcpToolsList() []map[string]any {
 			}
 		}
 		schema := map[string]any{"type": "object", "additionalProperties": false, "properties": properties, "required": required}
+		writesDraft := tool.name == "storyboard_apply"
 		out = append(out, map[string]any{"name": tool.name, "description": tool.description, "inputSchema": schema,
-			"annotations": map[string]bool{"readOnlyHint": tool.name != "episode_quote", "destructiveHint": false, "openWorldHint": tool.command != nil}})
+			"annotations": map[string]bool{"readOnlyHint": tool.name != "episode_quote" && !writesDraft,
+				"destructiveHint": false, "openWorldHint": tool.command != nil}})
 	}
 	return out
 }
@@ -423,6 +433,13 @@ func mcpToolsList() []map[string]any {
 func (a mcpToolArg) schema() map[string]any {
 	schema := map[string]any{"type": a.kind, "description": a.description}
 	switch a.kind {
+	case "uuid":
+		schema["type"], schema["pattern"] = "string", uuidPattern.String()
+	case "object":
+		if a.name == "spec" {
+			schema["required"], schema["additionalProperties"] = []string{"operations"}, false
+			schema["properties"] = storyboardMCPSpecProperties(a.choices)
+		}
 	case "string":
 		schema["minLength"], schema["maxLength"] = 1, 4096
 		if a.name == "authorization_id" {
@@ -432,7 +449,12 @@ func (a mcpToolArg) schema() map[string]any {
 			schema["enum"] = a.choices
 		}
 	case "integer":
-		schema["minimum"], schema["maximum"] = 1, maxCapabilityPageSize
+		schema["minimum"] = 1
+		if a.name == "revision" {
+			schema["maximum"] = ^uint64(0)
+		} else {
+			schema["maximum"] = maxCapabilityPageSize
+		}
 	case "array":
 		schema["items"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 128}
 		schema["minItems"], schema["maxItems"], schema["uniqueItems"] = 1, 512, true
@@ -441,8 +463,10 @@ func (a mcpToolArg) schema() map[string]any {
 }
 
 type mcpInvocation struct {
-	flags []string
-	plan  json.RawMessage
+	flags          []string
+	plan           json.RawMessage
+	storyboardSpec json.RawMessage
+	pinned         bool
 }
 
 func (t mcpTool) invocation(raw json.RawMessage) (mcpInvocation, bool) {
@@ -469,7 +493,14 @@ func (t mcpTool) invocation(raw json.RawMessage) (mcpInvocation, bool) {
 			if !jsonObject(value) {
 				return invoke, false
 			}
-			invoke.plan = value
+			switch a.name {
+			case "plan":
+				invoke.plan = value
+			case "spec":
+				invoke.storyboardSpec = value
+			default:
+				return invoke, false
+			}
 			continue
 		}
 		args, ok := a.flagValues(value)
@@ -486,6 +517,9 @@ func (t mcpTool) invocation(raw json.RawMessage) (mcpInvocation, bool) {
 
 func (a mcpToolArg) flagValues(data json.RawMessage) ([]string, bool) {
 	switch a.kind {
+	case "uuid":
+		value, ok := mcpReadString(data)
+		return []string{value}, ok && validUUID(value)
 	case "string":
 		value, ok := mcpReadString(data)
 		if !ok || value == "" || !validProductionCursor(value) ||
@@ -495,11 +529,11 @@ func (a mcpToolArg) flagValues(data json.RawMessage) ([]string, bool) {
 		}
 		return []string{value}, true
 	case "integer":
-		value, err := strconv.Atoi(string(data))
-		if err != nil || value < 1 || value > maxCapabilityPageSize {
+		value, err := strconv.ParseUint(string(data), 10, 64)
+		if err != nil || value < 1 || (a.name != "revision" && value > maxCapabilityPageSize) {
 			return nil, false
 		}
-		return []string{strconv.Itoa(value)}, true
+		return []string{strconv.FormatUint(value, 10)}, true
 	case "array":
 		var values []string
 		if json.Unmarshal(data, &values) != nil || len(values) == 0 || len(values) > 512 {
@@ -526,12 +560,13 @@ func (s *mcpSession) callTool(ctx context.Context, id json.RawMessage, key strin
 	if !ok || name == "" || len(params) != 0 || (rawArgs != nil && !jsonObject(rawArgs)) {
 		return s.invalidParams(id)
 	}
-	for _, tool := range mcpTools() {
+	for _, tool := range s.tools {
 		if tool.name == name {
 			invoke, valid := tool.invocation(rawArgs)
 			if !valid {
-				return s.sendResult(id, modern, mcpToolFailure("invalid_tool_arguments", "Supply only the arguments and types listed by the tool schema. Cloud tools require the existing browser approval ID."))
+				return s.sendResult(id, modern, mcpToolFailure("invalid_tool_arguments", "Supply only the arguments and types listed by the tool schema."))
 			}
+			invoke.pinned = s.pinned
 			return s.startTool(ctx, id, key, modern, invoke)
 		}
 	}
@@ -593,13 +628,25 @@ func (invoke mcpInvocation) run(ctx context.Context, version string) map[string]
 		return mcpToolResult(data, false)
 	}
 	var stdout mcpOutputBuffer
-	exitCode := Execute(ctx, invoke.flags, &stdout, io.Discard, version)
+	var exitCode int
+	if invoke.storyboardSpec != nil {
+		exitCode = executeWithStoryboardSpec(ctx, invoke.flags, &stdout, io.Discard, version, invoke.storyboardSpec)
+	} else {
+		exitCode = Execute(ctx, invoke.flags, &stdout, io.Discard, version)
+	}
 	if stdout.overflow {
 		return mcpToolFailure("output_too_large", "This result is too large for MCP. Use a smaller query or the CLI.")
 	}
 	data := bytes.TrimSpace(stdout.buffer.Bytes())
 	if !jsonObject(data) || !json.Valid(data) {
 		return mcpToolFailure("internal_error", "The tool did not return a valid CLI result.")
+	}
+	if invoke.pinned {
+		filtered, err := storyboardMCPResult(data)
+		if err != nil {
+			return mcpToolFailure("internal_error", "Cannot read the storyboard result.")
+		}
+		data = filtered
 	}
 	return mcpToolResult(data, exitCode != 0)
 }

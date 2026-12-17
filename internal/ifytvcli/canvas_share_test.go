@@ -50,9 +50,10 @@ func TestCanvasShareCommandsUseTheShareRoutes(t *testing.T) {
 			jsonReply(w, 200, fmt.Sprintf(`{"id":%q,"project_id":%q,"allow_copy":false,"expires_at":null,"view_count":2,"revoked_at":null,"created_at":"2026-01-01T00:00:00Z"}`, shareID, projectID))
 		case "DELETE " + canvasAgentTestProject + "/shares/" + shareID:
 			jsonReply(w, 200, `{"revoked":true}`)
-		case "POST /api/v1/cli/shares/" + token + "/copy":
-			if r.Header.Get("Idempotency-Key") != cloudEpisodeRequest || string(body) != `{"title":"副本"}` {
-				t.Errorf("unexpected copy %s %s", r.Header.Get("Idempotency-Key"), body)
+		case "POST /api/v1/cli/shares/copy":
+			var input map[string]string
+			if json.Unmarshal(body, &input) != nil || input["share_token"] != token || input["title"] != "副本" || r.Header.Get("Idempotency-Key") != cloudEpisodeRequest {
+				t.Error("copy must send the title and link credential in the body with the original request key")
 			}
 			jsonReply(w, 201, fmt.Sprintf(`{"project_id":%q,"workspace_id":%q,"workspace_kind":"personal"}`, assetID, projectID))
 		default:
@@ -138,10 +139,15 @@ func TestCanvasDouyinPublishAndStatus(t *testing.T) {
 		case "POST " + canvasAgentTestProject + "/douyin/publishes":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if body["asset_id"] != assetID || body["title"] != "成片" || body["visibility"] != float64(1) || body["allow_download"] != false {
+			if body["asset_id"] != assetID || body["title"] != "成片" || body["visibility"] != float64(1) || body["allow_download"] != false || r.Header.Get("Idempotency-Key") != cloudEpisodeRequest {
 				t.Errorf("unexpected publish %v", body)
 			}
 			jsonReply(w, 202, fmt.Sprintf(`{"publish_id":12,"project_id":%q,"status":"publishing","title":"成片","visibility":1,"allow_download":false}`, projectID))
+		case "GET " + canvasAgentTestProject + "/douyin/publishes":
+			if r.URL.Query().Get("request_id") != cloudEpisodeRequest {
+				t.Error("status must look up the original request key")
+			}
+			jsonReply(w, 200, fmt.Sprintf(`{"publish_id":12,"project_id":%q,"status":"success","title":"成片","visibility":1,"allow_download":false,"item_id":"7301"}`, projectID))
 		case "GET " + canvasAgentTestProject + "/douyin/publishes/12":
 			jsonReply(w, 200, fmt.Sprintf(`{"publish_id":12,"project_id":%q,"status":"success","title":"成片","visibility":1,"allow_download":false,"item_id":"7301"}`, projectID))
 		default:
@@ -149,7 +155,7 @@ func TestCanvasDouyinPublishAndStatus(t *testing.T) {
 		}
 	})
 	result := invoke(context.Background(), "canvas", "douyin-publish", "--project", projectID, "--asset", assetID, "--title", "成片",
-		"--allow-download", "false", "--authorization-id", pin, "--json").result(t, true)
+		"--allow-download", "false", "--request-id", cloudEpisodeRequest, "--authorization-id", pin, "--json").result(t, true)
 	if result["status"] != "publishing" {
 		t.Fatalf("publish not accepted: %v", result)
 	}
@@ -157,12 +163,30 @@ func TestCanvasDouyinPublishAndStatus(t *testing.T) {
 	if result["status"] != "success" || result["canvas_share"].(map[string]any)["item_id"] != "7301" {
 		t.Fatalf("status not returned: %v", result)
 	}
+	result = invoke(context.Background(), "canvas", "douyin-status", "--project", projectID, "--request-id", cloudEpisodeRequest, "--authorization-id", pin, "--json").result(t, true)
+	if result["request_id"] != cloudEpisodeRequest || result["status"] != "success" {
+		t.Fatalf("original publication not found: %v", result)
+	}
 }
 
 func TestCanvasDouyinPublishReportsUnboundAccount(t *testing.T) {
 	pin := cloudEpisodeTestSite(t, func(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, 409, `{"error":{"code":"douyin_not_bound","message":"未绑定抖音","details":{"bind_api":"/api/v1/douyin/qrcode"}}}`)
 	})
-	result := invoke(context.Background(), "canvas", "douyin-publish", "--project", projectID, "--asset", assetID, "--title", "成片", "--authorization-id", pin, "--json").result(t, false)
+	result := invoke(context.Background(), "canvas", "douyin-publish", "--project", projectID, "--asset", assetID, "--title", "成片", "--request-id", cloudEpisodeRequest, "--authorization-id", pin, "--json").result(t, false)
 	expectError(t, result, "douyin_not_bound")
+}
+
+func TestCanvasDouyinPublishKeepsRequestKeyWhenReplyIsLost(t *testing.T) {
+	pin := cloudEpisodeTestSite(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("Idempotency-Key") != cloudEpisodeRequest {
+			t.Error("publication must be sent once with the supplied request ID")
+		}
+		jsonReply(w, http.StatusGatewayTimeout, `{}`)
+	})
+	result := invoke(context.Background(), "canvas", "douyin-publish", "--project", projectID, "--asset", assetID, "--title", "成片", "--request-id", cloudEpisodeRequest, "--authorization-id", pin, "--json").result(t, false)
+	expectError(t, result, "douyin_publish_uncertain")
+	if result["request_id"] != cloudEpisodeRequest {
+		t.Fatal("losing the submission response must preserve the original request ID")
+	}
 }

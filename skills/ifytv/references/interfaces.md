@@ -24,14 +24,14 @@
 | `canvas shares/share-create/share-update/share-revoke` | `canvas_share` 为 `shares[{id,project_id,allow_copy,expires_at,view_count,revoked_at,created_at}]` 或单条分享。只有 `share-create` 返回 `share_path` 和 `share_url`。 |
 | `canvas share-copy` | 顶层 `project_id`、`workspace_id`、`workspace_kind`、`project_url`。同一 `--request-id` 重发返回原副本。 |
 | `canvas purge` | `canvas_share{project_id,purged}`，顶层 `status: succeeded`。 |
-| `canvas douyin-publish/douyin-status` | `canvas_share{publish_id,project_id,status,title,visibility,allow_download,item_id?,error_message?}`，`status` 为 `publishing`、`success` 或 `failed`。 |
+| `canvas douyin-publish/douyin-status` | 投稿须带 `--request-id UUID`。同一请求号和同一内容返回原投稿。`canvas_share{publish_id,project_id,status,title,visibility,allow_download,item_id?,error_message?}`，`status` 为 `publishing`、`success`、`failed` 或 `uncertain`。回执丢失时优先用 `douyin-status --request-id` 查询。 |
 | `canvas changes` | `canvas_changes{project_id,revision,changes[{revision,operation_id,author_name,undo_of?,nodes[],connections[],created_at}],next_revision,has_more}`，按修订号升序，最多 200 条。 |
 | `canvas versions` | `canvas_versions.versions[{id,project_id,name,creator_name,revision,node_count,connection_count,created_at}]`，不含快照正文。 |
 | `canvas restore` | 与 `canvas rename/trash` 相同的 `canvas_project` 回执，`revision` 为恢复后的新修订号。 |
 | `canvas comments/comment/comment-resolve` | 列表回 `canvas_comments.comments[]`，写入回 `canvas_comment{id,project_id,author_name,content,node_id?,parent_id?,resolved,created_at}`。 |
-| `canvas comment-delete` / `folder-delete` | `canvas_manage.deleted{kind,id}`。 |
+| `canvas comment-delete` / `folder-delete` | `canvas_manage.deleted{kind,id}`。删除文件夹需要工作区管理、画布管理和彻底删除授权，原文件夹内的画布回到根目录。 |
 | `canvas copy` | `canvas_manage.copy{project_id,source_project_id,workspace_id,workspace_kind,title,duplicate}`，顶层 `project_id` 为副本。需「新建画布」授权。 |
-| `canvas transfer/move` | `canvas_manage.placement{project_id,workspace_id,folder_id,title,revision}`。转移需「管理」授权，移动需「编辑」授权。 |
+| `canvas transfer/move` | `canvas_manage.placement{project_id,workspace_id,folder_id,title,revision}`。跨团队转移需「新建画布」「画布管理」「分享与成员」授权，移动需「编辑」授权。 |
 | `canvas pin` | `canvas_manage.pin{project_id,pinned}`，不改修订号。 |
 | `canvas folders/folder-create/folder-rename` | `canvas_manage.folders[]` 或 `canvas_manage.folder{id,workspace_id,name,created_at,updated_at}`。需「新建画布」授权，改名删除需团队管理员。 |
 | `canvas cover/template` | 与 `canvas edit` 相同的 `canvas_edit` 回执。 |
@@ -49,7 +49,9 @@
 
 ## 鉴权与定位
 
-`--run` 适用于本机原视频运行。跨设备已有任务 UUID 时优先 `--task`，两者不能同用。设备授权首次使用时让用户在自己的浏览器核对设备码与账号。通过现有 `IFYTV_BASE_URL` 选择 HTTPS 根地址。若 `source: environment`，`IFYTV_API_KEY` 已覆盖设备登录。仅在原任务使用这个 Key 且动作为其已授权的视频操作或导入时，省略 `--authorization-id`。需要快照、建画布或媒体能力时，在不继承该环境覆盖的子进程中以原账号完成设备批准，保留用户配置和 Key。带 `--authorization-id` 时不能同时向该进程传 Key。快照 `revision` 是无符号 64 位整数，读取和复写时保留全部数字，避免用 JavaScript Number 表示。
+开发版 CLI 默认连接 `https://www.ifytv.cn`。设置 `IFYTV_BASE_URL` 可选择其他站点。已有画布和任务沿用原站点及其授权，设备凭据按站点保存。查看官网画布模型用 `ifytv canvas models --json`。开放 `/api/v1/models` 的视频 API 站点可用 `ifytv models --json`。
+
+`--run` 适用于本机原视频运行。跨设备已有任务 UUID 时优先 `--task`，两者不能同用。设备授权首次使用时让用户在自己的浏览器核对设备码与账号。若 `source: environment`，`IFYTV_API_KEY` 已覆盖设备登录。仅在原任务使用这个 Key 且动作为其已授权的视频操作或导入时，省略 `--authorization-id`。需要快照、建画布或媒体能力时，在不继承该环境覆盖的子进程中以原账号完成设备批准，保留用户配置和 Key。带 `--authorization-id` 时不能同时向该进程传 Key。快照 `revision` 是无符号 64 位整数，读取和复写时保留全部数字，避免用 JavaScript Number 表示。
 
 ### 画布操作与权限
 
@@ -67,11 +69,46 @@ ifytv canvas fetch --project "$PROJECT" --asset "$ASSET" --out "$OUT" --authoriz
 | 层 | 怎么授予 | 缺失时的表现 |
 | --- | --- | --- |
 | 项目授权 | 用户打开回执里的 `authorization_url`（`/cli?project=…`）允许这张画布 | `cli_grant_required`，`canvas list` 里也看不到该画布 |
-| 设备范围 | 登录批准页分别勾选编辑画布、挂载素材、移入回收站、分享与成员、彻底删除、素材库、工作流、图片与配音生成（以页面文案为准），批准后不能追加 | `permissions.edit`、`attach`、`manage`、`share` 或 `purge` 为 `false`、`run_media` 缺对应类型，写入返回 `forbidden`、`canvas_share_scope_required`、`canvas_purge_scope_required` 或 `media_authorization_required` |
+| 设备范围 | 用户在网页批准设备。页面可能一次授予多项权限，以实际授权和服务端返回为准 | `permissions.edit`、`attach`、`manage`、`share` 或 `purge` 为 `false`、`run_media` 缺对应类型，写入返回 `forbidden`、`canvas_share_scope_required`、`canvas_purge_scope_required` 或 `media_authorization_required` |
 
-`operation_types` 列出当前可提交的操作类型，`run_media` 列出可在单卡生成的媒体类型。设备范围不足时，说明缺的勾选项。用户同意后先 `ifytv auth logout`，再 `auth login` 并在批准页勾选，之后用新的 `authorization_id`。模型运行另核对模型范围、执行能力和报价。不要把账户能查看的其他项目或公开目录当成本次动作的授权。
+`operation_types` 列出当前可提交的操作类型，`run_media` 列出可在单卡生成的媒体类型。设备范围不足时说明缺项。重新登录需要用户同意，之后用新的 `authorization_id`。模型运行另核对模型范围、执行能力和报价。不要把账户能查看的其他项目或公开目录当成本次动作的授权。
 
 快照里卡片和分组带 `position{x,y}`、`size{width,height}`，卡片另有网页已选的 `settings`。协作冲突时重读版本并对比用户最新修改。上传、生成和恢复始终使用原项目。
+
+### 分镜草稿推送
+
+用户在其他工具完成前期制作，选择推送后才连接 IFYTV。原稿、质检和版本档案留在原工具。只把本次选定的内容新增到目标画布。不会运行模型。没有推送要求时不要创建画布。
+
+1. 由用户控制的本机按上文固定站点、设备批准 ID 和画布。用指定链接，缺链接时用固定运行名新建个人画布，用户明确要求团队才选团队。新建后保存 `project_id` 和 `project_url`。对方只通过受限 MCP 或交付 JSON 接入，普通设备凭据留在本机。
+2. 每集每场使用独立的 ID 前缀。导演方案、剧本台词、全剧素材清单、分场时长总览、分镜版本和质检记录分别用文本卡。角色、场景、道具各用图片卡的 `prompt`。角色音色用音频卡的 `settings.audioVoice`，台词用 `voiceText`。每段视频用视频卡的 `prompt`、`settings.model/size/vquality/seconds`，时长必须为 1–15 的整数秒。按原稿建组、定位和连线。不要把占位图、音色名称或待补提示词标成已生成素材。
+3. 文件格式见下节。仅可使用 `group.create`、`node.create`（`text/image/audio/video`）、`connection.create`、`asset.attach`。分组和卡片必须给稳定 ID，卡、组、线的 ID 不能冲突。现有卡可作为来源，连线目标和挂载目标必须是本批前面新建的卡。引用本项目已有 `asset_id` 或由本机把用户选定的参考文件上传至同一项目后得到的 `canvas_upload.upload_id`。音色 ID 和音频文件 ID 不通用。没有匹配项就在卡片标题标明待补。
+4. 每批 1–64 个操作。按场次拆批，同一画布串行提交，每批保存文件、原修订号、请求 UUID 和回执。预检返回 `ready` 表示通过本地规则和项目权限检查，服务端仍会校验图结构、素材归属和锁卡。只有明确选择推送后才执行 `--apply`。后续批次用上一批的 `canvas_edit.revision`。完成后交付 `project_url`、已写入的场次和待补素材，停止。
+
+以下是本机命令。先读取权限，`REV` 取 `canvas_access.revision`。如有新参考文件才执行上传，把上传 ID 填入草稿后再预检。每次提交前保存唯一的 `REQUEST_ID`。
+
+```sh
+ifytv canvas access --project "$PROJECT" --authorization-id "$AUTH" --json
+ifytv canvas upload --project "$PROJECT" --file "$FILE" --authorization-id "$AUTH" --json
+ifytv canvas storyboard --project "$PROJECT" --revision "$REV" --spec "$DRAFT" --authorization-id "$AUTH" --json
+ifytv canvas storyboard --project "$PROJECT" --revision "$REV" --spec "$DRAFT" --authorization-id "$AUTH" --apply --request-id "$REQUEST_ID" --json
+ifytv canvas edit-status --project "$PROJECT" --request-id "$REQUEST_ID" --authorization-id "$AUTH" --json
+```
+
+对方使用 MCP 时，由可信宿主启动以下 stdio 进程，模型只能调用六个工具。宿主固定目标和授权，对方不能接触宿主终端、状态目录或设备令牌。启动前确认使用正确站点和已批准的项目。受限入口只约束此进程提供的工具，普通令牌仍可能具有生成权限。
+
+```sh
+ifytv mcp --storyboard --project "$PROJECT" --authorization-id "$AUTH"
+```
+
+| 工具 | 参数与作用 |
+| --- | --- |
+| `canvas_access` | 无参数。读取当前版本和本入口可用的操作，不读取整张画布。 |
+| `canvas_models`、`storyboard_voices` | 查看公开模型和可用音色。音色查询可传 `query`、`cursor`、`limit`。目录不可用时保留待确认标记。 |
+| `storyboard_check` | `revision` 和内联 `spec={"operations":[...]}`。不接受本机路径。 |
+| `storyboard_apply` | 在前两项参数上加 `request_id` UUID。仅新增本批草稿。 |
+| `canvas_edit_status` | 用原 `request_id` 查回执。 |
+
+超时先查原回执。确需重试时保持相同文件、版本和请求键。遇到 `canvas_revision_changed` 或 `idempotency_conflict` 停止，由用户核对已落卡内容。遇到 `storyboard_permission_denied` 查看 `storyboard.missing`。禁止自动换键、切换到全权工具或触发生成。
 
 ### 卡片操作与单卡生成
 
@@ -178,12 +215,12 @@ ifytv canvas tool frame --at last --in shot.mp4 --out last.png --json
 
 ### 素材库与工作流
 
-设备授权页的「素材库」和「工作流」是两项独立勾选，只读画布上也可用。公开素材、邮件分享、发布和撤回工作流另需「分享与成员」勾选，缺少时返回 `share_scope_required`，每次执行前取得用户同意。站点未开放这些接口时返回 `library_unavailable`。
+「素材库」和「工作流」分别核对对应的设备权限。旧站点不返回权限字段时以对应接口为准。公开素材、邮件分享、发布和撤回工作流另需「分享与成员」权限，缺少时返回 `share_scope_required`，每次执行前取得用户同意。站点未开放这些接口时返回 `library_unavailable`。
 
 | 命令 | 站点接口 | 说明 |
 | --- | --- | --- |
 | `assets list [--scope mine\|shared\|team --workspace ID]` | `GET /api/v1/cli/assets` | `asset_library` 为站点原样回复 |
-| `assets upload --file F [--title] [--tag]... [--folder]` | `POST /api/v1/cli/assets` | 图片、音频、视频或 TXT，计入个人空间配额和当日上传次数，`duplicate` 表示同内容已在库 |
+| `assets upload --file F [--title] [--tag]... [--folder]` | `POST /api/v1/cli/assets` | 支持图片、音频、视频和 TXT。CLI 按上传内容计算 SHA-256。同账号命中已记录的相同哈希时复用素材 ID，并返回 `duplicate: true`。新素材计入个人空间配额和当日上传次数。将已有条目移到根目录用 `assets update --folder root`。 |
 | `assets update --asset ID [--title] [--tags A,B] [--folder UUID\|root]` | `PATCH .../assets/{id}` | `--visibility public` 需分享授权 |
 | `assets delete\|copy\|download` | `DELETE`、`POST .../copy`、`GET .../download` | 删除只移出素材库，画布引用保留 |
 | `assets folders\|folder-create\|folder-update\|folder-delete` | `/api/v1/cli/asset-folders` | 文件夹 |
@@ -200,7 +237,7 @@ ifytv canvas tool frame --at last --in shot.mp4 --out last.png --json
 
 ### 公开 rc.5 的单镜入口
 
-按 [一行安装](https://github.com/Ruicod/ifytv-cli#一行安装) 安装与重启 Agent。安装后命令或版本异常时，从当前用户的 `.local/bin` 核对实际安装的二进制，Windows 文件名为 `ifytv.exe`。旧版 `--project` 可用同站链接里的 UUID。先读本机帮助。若用户明确只要本地视频、已确认版本为 rc.5 且成功读取的帮助里确实没有 `--no-canvas`，才执行旧版的无项目写法。开发版该写法会新建个人云画布。
+公开版 `v0.2.0-rc.5` 默认连接 `https://video.fastaitoken.com`。按 [一行安装](https://github.com/Ruicod/ifytv-cli#一行安装) 安装与重启 Agent。安装后命令或版本异常时，从当前用户的 `.local/bin` 核对实际安装的二进制，Windows 文件名为 `ifytv.exe`。旧版 `--project` 可用同站链接里的 UUID。先读本机帮助。若用户明确只要本地视频、已确认版本为 rc.5 且成功读取的帮助里确实没有 `--no-canvas`，才执行旧版的无项目写法。开发版该写法会新建个人云画布。
 
 ```sh
 ifytv video create --project "$PROJECT_ID" --spec "$SPEC" --run "$RUN" --json

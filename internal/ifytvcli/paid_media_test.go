@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const paidTestTask = "0b7c1a2e-4d5f-4a6b-8c9d-0e1f2a3b4c5d"
@@ -94,6 +95,28 @@ func TestDigitalHumanEstimateThenCreateUsesApprovedQuote(t *testing.T) {
 	result = invoke(context.Background(), "dh", "status", "--task", paidTestTask, "--authorization-id", pin, "--json").result(t, true)
 	if result["status"] != "processing" || result["progress"] != float64(40) {
 		t.Fatalf("status not reported: %v", result)
+	}
+}
+
+func TestPaidEstimateDistinguishesAnInformationalPrice(t *testing.T) {
+	pin := cloudEpisodeTestSite(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/cli/digital-human/estimate" {
+			t.Error("the CLI must request the estimate only")
+		}
+		jsonReply(w, 200, `{"segments":1,"quote":{"executable":false,"unavailable_reason":"budget_unverifiable","currency":"USD_1E8","max_units":50000000}}`)
+	})
+	spec := paidSpec(t, `{"script":"你好。"}`)
+	result := invoke(context.Background(), "dh", "estimate", "--spec", spec, "--authorization-id", pin, "--json").result(t, true)
+	quote := result["paid_media"].(map[string]any)["quote"].(map[string]any)
+	if result["status"] != "estimate_only" || quote["quote_id"] != nil || quote["executable"] != false {
+		t.Fatalf("informational estimate was not reported as estimate-only: %v", result)
+	}
+}
+
+func TestPaidQuoteAllowsUnpricedInformationalEstimates(t *testing.T) {
+	estimateOnly, valid := paidQuoteStatus(json.RawMessage(`{"quote":{"executable":false,"currency":"USD_1E8","unavailable_reason":"budget_unverifiable"}}`))
+	if !valid || !estimateOnly {
+		t.Fatal("an estimate without a known price must still report that booking is unavailable")
 	}
 }
 
@@ -181,6 +204,8 @@ func TestInspirationSwapSendsMultipartWithoutBillingKey(t *testing.T) {
 func TestInspirationRemixBuildsCardsInBatches(t *testing.T) {
 	var mu sync.Mutex
 	var uploads atomic.Int32
+	var firstFrameLimited bool
+	var limitedBatchKey, limitedBatchBody string
 	keys := map[string]bool{}
 	nodes := map[string]map[string]any{}
 	var links, attaches int
@@ -196,6 +221,11 @@ func TestInspirationRemixBuildsCardsInBatches(t *testing.T) {
 			}
 			jsonReply(w, 200, `{"video":{"id":7,"title":"t","width":720,"height":1280,"source_url":"https://example.test/v"},"breakdown":{"shots":[`+strings.Join(shots, ",")+`],"summary":{"slots":[{"name":"主角","original":"女生"}]}}}`)
 		case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/cli/inspiration/media/"):
+			if !firstFrameLimited {
+				firstFrameLimited = true
+				jsonReply(w, http.StatusTooManyRequests, `{"error":{"code":"rate_limit_exceeded"}}`)
+				return
+			}
 			w.Header().Set("Content-Type", "image/jpeg")
 			_, _ = w.Write([]byte("\xff\xd8\xff\xe0jpeg"))
 		case r.Method == "POST" && r.URL.Path == productionTestUploads:
@@ -203,6 +233,20 @@ func TestInspirationRemixBuildsCardsInBatches(t *testing.T) {
 			jsonReply(w, 200, fmt.Sprintf(`{"url":%q,"media_type":"image"}`, "http://"+r.Host+productionTestUploads+"/"+fmt.Sprintf("00000000-0000-4000-8000-%012d", n)))
 		case r.Method == "POST" && r.URL.Path == "/api/v1/cli/projects/"+projectID+"/operations":
 			key := r.Header.Get("Idempotency-Key")
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read batch: %v", err)
+			}
+			if len(keys) == 1 {
+				if limitedBatchKey == "" {
+					limitedBatchKey, limitedBatchBody = key, string(body)
+					jsonReply(w, http.StatusTooManyRequests, `{"error":{"code":"rate_limit_exceeded"}}`)
+					return
+				}
+				if key != limitedBatchKey || string(body) != limitedBatchBody {
+					t.Error("retry changed the request key or body of the existing batch")
+				}
+			}
 			if !validUUID(key) || keys[key] {
 				t.Errorf("each batch needs its own request key: %q", key)
 			}
@@ -211,7 +255,7 @@ func TestInspirationRemixBuildsCardsInBatches(t *testing.T) {
 				Revision   uint64           `json:"expected_revision"`
 				Operations []map[string]any `json:"operations"`
 			}
-			_ = json.NewDecoder(r.Body).Decode(&batch)
+			_ = json.Unmarshal(body, &batch)
 			if batch.Revision != revision || len(batch.Operations) > 64 {
 				t.Errorf("batch revision %d (want %d), %d ops", batch.Revision, revision, len(batch.Operations))
 			}
@@ -239,7 +283,9 @@ func TestInspirationRemixBuildsCardsInBatches(t *testing.T) {
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 		}
 	})
-	result := invoke(context.Background(), "inspiration", "remix", "--id", "7", "--project", projectID, "--revision", "5",
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	result := invoke(ctx, "inspiration", "remix", "--id", "7", "--project", projectID, "--revision", "5",
 		"--request-id", paidTestRequest, "--authorization-id", pin, "--json").result(t, true)
 	videos := 0
 	for _, node := range nodes {
@@ -252,7 +298,7 @@ func TestInspirationRemixBuildsCardsInBatches(t *testing.T) {
 		}
 	}
 	// 36 秒按 15 秒上限分 3 段；12 张原画面各挂一次。
-	if videos != 3 || attaches != 12 || uploads.Load() != 12 || links != 1+3*2+12 || len(keys) < 3 {
+	if videos != 3 || attaches != 12 || uploads.Load() != 12 || links != 1+3*2+12 || len(keys) < 3 || !firstFrameLimited || limitedBatchKey == "" {
 		t.Fatalf("videos=%d attaches=%d uploads=%d links=%d batches=%d", videos, attaches, uploads.Load(), links, len(keys))
 	}
 	if result["status"] != "succeeded" {
