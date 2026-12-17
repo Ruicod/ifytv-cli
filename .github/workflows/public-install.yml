@@ -1,4 +1,4 @@
-name: Verify public one-line installers v0.2.0-rc.5
+name: Verify public one-line installers v0.2.0
 on:
   workflow_dispatch:
 permissions: {}
@@ -40,33 +40,33 @@ jobs:
         if: matrix.runtime == 'win'
         shell: powershell
         run: |
-          irm https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0-rc.5/install.ps1 | iex
+          irm https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0/install.ps1 | iex
       - name: Reinstall through cmd.exe with the README command
         if: matrix.runtime == 'win'
         shell: cmd
         run: |
-          powershell -NoProfile -Command "irm https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0-rc.5/install.ps1 | iex"
+          powershell -NoProfile -Command "irm https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0/install.ps1 | iex"
       - name: Reinstall with PowerShell 7
         if: matrix.runtime == 'win'
         shell: pwsh
         run: |
-          irm https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0-rc.5/install.ps1 | iex
+          irm https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0/install.ps1 | iex
       - name: Install and repeat with curl (README command)
         if: matrix.runtime == 'unix'
         shell: bash
         run: |
-          sh -c 'script=$(curl -fsSL https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0-rc.5/install.sh) && sh -c "$script"'
-          sh -c 'script=$(curl -fsSL https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0-rc.5/install.sh) && sh -c "$script"'
+          sh -c 'script=$(curl -fsSL https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0/install.sh) && sh -c "$script"'
+          sh -c 'script=$(curl -fsSL https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0/install.sh) && sh -c "$script"'
       - name: Reinstall with wget (README command)
         if: matrix.os == 'linux'
         shell: sh
         run: |
-          sh -c 'script=$(wget -qO- https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0-rc.5/install.sh) && sh -c "$script"'
+          sh -c 'script=$(wget -qO- https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0/install.sh) && sh -c "$script"'
       - name: Check real CPU, installed binary, CLI version, nine Skills and durable PATH
         shell: python {0}
         run: |
           import hashlib, io, json, os, pathlib, platform, subprocess, urllib.request, zipfile
-          V = '0.2.0-rc.5'
+          V = '0.2.0'
           release = 'https://github.com/Ruicod/ifytv-cli/releases/download/v' + V + '/'
           host = os.environ['NATIVE_OS']
           arch = os.environ['NATIVE_ARCH']
@@ -83,6 +83,7 @@ jobs:
           assert subprocess.check_output([str(binary), '--version'], text=True).strip() == V
           help_text = subprocess.check_output([str(binary), 'install', '--help'], text=True)
           assert 'cursor' in help_text
+          assert 'https://www.ifytv.cn' in help_text and 'canvas storyboard' in help_text
           sha = lambda data: hashlib.sha256(data).hexdigest()
           def package(url):
               with urllib.request.urlopen(release + url, timeout=60) as reply:
@@ -93,6 +94,7 @@ jobs:
           if os.environ.get('WITH_OPTIONAL') == '1':
               agents += ['.cursor', '.gemini', '.copilot', '.config/opencode', '.codeium/windsurf', '.kiro', '.openclaw']
           with package('ifytv-skill-' + V + '.zip') as z:
+              assert {'ifytv/references/canvas-tools.md', 'ifytv/references/digital-human.md'} <= set(z.namelist())
               for a in agents:
                   for name in z.namelist():
                       assert (home / a / 'skills' / name).read_bytes() == z.read(name), (a, name)
@@ -143,17 +145,17 @@ jobs:
         shell: bash
         run: |
           case '${{ matrix.manager }}' in
-            npm) npx -y https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0-rc.5/ifytv-install.tgz ;;
-            pnpm) pnpm dlx https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0-rc.5/ifytv-install.tgz ;;
-            bun) bunx --bun ifytv-install@https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0-rc.5/ifytv-install.tgz ;;
-            yarn) yarn dlx ifytv-install@https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0-rc.5/ifytv-install.tgz ;;
+            npm) npx -y https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0/ifytv-install.tgz ;;
+            pnpm) pnpm dlx https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0/ifytv-install.tgz ;;
+            bun) bunx --bun ifytv-install@https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0/ifytv-install.tgz ;;
+            yarn) yarn dlx ifytv-install@https://github.com/Ruicod/ifytv-cli/releases/download/v0.2.0/ifytv-install.tgz ;;
           esac
       - name: Verify installed executable and both default Agents
         if: matrix.manager != 'skills'
         shell: python {0}
         run: |
           import hashlib, io, json, os, pathlib, platform, subprocess, urllib.request, zipfile
-          V = '0.2.0-rc.5'
+          V = '0.2.0'
           release = 'https://github.com/Ruicod/ifytv-cli/releases/download/v' + V + '/'
           host = os.environ['NATIVE_OS']
           arch = os.environ['NATIVE_ARCH']
@@ -170,6 +172,7 @@ jobs:
           assert subprocess.check_output([str(binary), '--version'], text=True).strip() == V
           help_text = subprocess.check_output([str(binary), 'install', '--help'], text=True)
           assert 'cursor' in help_text
+          assert 'https://www.ifytv.cn' in help_text and 'canvas storyboard' in help_text
           sha = lambda data: hashlib.sha256(data).hexdigest()
           def package(url):
               with urllib.request.urlopen(release + url, timeout=60) as reply:
@@ -180,6 +183,7 @@ jobs:
           if os.environ.get('WITH_OPTIONAL') == '1':
               agents += ['.cursor', '.gemini', '.copilot', '.config/opencode', '.codeium/windsurf', '.kiro', '.openclaw']
           with package('ifytv-skill-' + V + '.zip') as z:
+              assert {'ifytv/references/canvas-tools.md', 'ifytv/references/digital-human.md'} <= set(z.namelist())
               for a in agents:
                   for name in z.namelist():
                       assert (home / a / 'skills' / name).read_bytes() == z.read(name), (a, name)
@@ -204,9 +208,9 @@ jobs:
         env:
           DISABLE_TELEMETRY: '1'
         run: |
-          npx -y skills add Ruicod/ifytv-cli@v0.2.0-rc.5 -g --agent opencode -y
+          npx -y skills add Ruicod/ifytv-cli@v0.2.0 -g --agent opencode -y
           test -s "$HOME/.config/opencode/skills/ifytv/SKILL.md" || test -s "$HOME/.agents/skills/ifytv/SKILL.md"
-          curl -fsSL https://raw.githubusercontent.com/Ruicod/ifytv-cli/v0.2.0-rc.5/skills/ifytv/SKILL.md > "$RUNNER_TEMP/tagged.md"
+          curl -fsSL https://raw.githubusercontent.com/Ruicod/ifytv-cli/v0.2.0/skills/ifytv/SKILL.md > "$RUNNER_TEMP/tagged.md"
           found=$(find -L "$HOME/.agents" "$HOME/.config/opencode" -path '*/skills/ifytv/SKILL.md' -print -quit 2>/dev/null || true)
           cmp "$found" "$RUNNER_TEMP/tagged.md"
   compatibility:

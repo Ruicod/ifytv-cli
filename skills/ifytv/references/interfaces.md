@@ -49,7 +49,7 @@
 
 ## 鉴权与定位
 
-开发版 CLI 默认连接 `https://www.ifytv.cn`。设置 `IFYTV_BASE_URL` 可选择其他站点。已有画布和任务沿用原站点及其授权，设备凭据按站点保存。查看官网画布模型用 `ifytv canvas models --json`。开放 `/api/v1/models` 的视频 API 站点可用 `ifytv models --json`。
+IFYTV CLI 0.2.0 默认连接 `https://www.ifytv.cn`。设置 `IFYTV_BASE_URL` 可选择其他站点。已有画布和任务沿用原站点及其授权，设备凭据按站点保存。查看官网画布模型用 `ifytv canvas models --json`。开放 `/api/v1/models` 的视频 API 站点可用 `ifytv models --json`。
 
 `--run` 适用于本机原视频运行。跨设备已有任务 UUID 时优先 `--task`，两者不能同用。设备授权首次使用时让用户在自己的浏览器核对设备码与账号。若 `source: environment`，`IFYTV_API_KEY` 已覆盖设备登录。仅在原任务使用这个 Key 且动作为其已授权的视频操作或导入时，省略 `--authorization-id`。需要快照、建画布或媒体能力时，在不继承该环境覆盖的子进程中以原账号完成设备批准，保留用户配置和 Key。带 `--authorization-id` 时不能同时向该进程传 Key。快照 `revision` 是无符号 64 位整数，读取和复写时保留全部数字，避免用 JavaScript Number 表示。
 
@@ -235,13 +235,13 @@ ifytv canvas tool frame --at last --in shot.mp4 --out last.png --json
 
 `workflow apply` 把工作流的卡片和连线放进画布，包括文本卡正文。回执的 `workflow_apply.version` 是实际套用的版本。先建卡后连线，每批最多 64 条，卡片 ID 为 `wf-<请求键前12位>-<序号>`。工作流版本相同且画布没有其他改动时，用同一 `--request-id` 和原 `--revision` 续做。中途失败先查看回执中的已完成批次。技能卡列在 `skipped`，经过它的连线改为直连。需下载并挂接的素材列在 `pending_assets`。`stages` 是可并行生成的分层顺序，`dependencies` 是每张卡的上游卡。
 
-### 公开 rc.5 的单镜入口
+### 单镜任务与旧版兼容
 
-公开版 `v0.2.0-rc.5` 默认连接 `https://video.fastaitoken.com`。按 [一行安装](https://github.com/Ruicod/ifytv-cli#一行安装) 安装与重启 Agent。安装后命令或版本异常时，从当前用户的 `.local/bin` 核对实际安装的二进制，Windows 文件名为 `ifytv.exe`。旧版 `--project` 可用同站链接里的 UUID。先读本机帮助。若用户明确只要本地视频、已确认版本为 rc.5 且成功读取的帮助里确实没有 `--no-canvas`，才执行旧版的无项目写法。开发版该写法会新建个人云画布。
+按 [一行安装](https://github.com/Ruicod/ifytv-cli#一行安装) 安装后重启 Agent。版本异常时从当前用户的 `.local/bin` 核对实际运行的程序，Windows 文件名为 `ifytv.exe`。旧版 `0.2.0-rc.5` 的任务须使用原站点和原授权。先用 `ifytv video create --help` 核对参数。0.2.0 省略项目会新建个人云画布，用户只要本地出片时明确传 `--no-canvas`。以下分别为指定画布和仅本地出片的命令。
 
 ```sh
 ifytv video create --project "$PROJECT_ID" --spec "$SPEC" --run "$RUN" --json
-ifytv video create --spec "$SPEC" --run "$RUN" --json
+ifytv video create --no-canvas --spec "$SPEC" --run "$RUN" --json
 ```
 
 ## 云端整集运行

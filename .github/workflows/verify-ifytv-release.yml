@@ -1,4 +1,4 @@
-name: Verify public IFYTV 0.2.0-rc.4 macOS downloads
+name: Verify public IFYTV 0.2.0 macOS downloads
 on:
   workflow_dispatch:
 
@@ -22,8 +22,8 @@ jobs:
     env:
       EXPECT_MACHINE: ${{ matrix.machine }}
       ASSET_ARCH: ${{ matrix.arch }}
-      VERSION: 0.2.0-rc.4
-      MANIFEST_SHA256: 635c97221de626951883368c0ae5f3f3133e038c02cf2efab34af280b50df5d2
+      VERSION: 0.2.0
+      MANIFEST_SHA256: 6b35cc12155d42081e938a23864db7887481a819eff411acc208fef21338c137
     steps:
       - name: Download public assets, verify SHA-256, install and run
         shell: bash

@@ -13,7 +13,7 @@ description: 用户要推送已有分镜到 IFYTV、只搭画布草稿、查看�
 
 ## 进入画布
 
-开发版 CLI 默认连接 `https://www.ifytv.cn`。已有画布和任务沿用原站点，通过 `IFYTV_BASE_URL` 选择对应的 HTTPS 根地址。
+IFYTV CLI 0.2.0 默认连接 `https://www.ifytv.cn`。已有画布和任务沿用原站点，通过 `IFYTV_BASE_URL` 选择对应的 HTTPS 根地址。
 
 按 [鉴权与定位](references/interfaces.md#鉴权与定位) 固定原站点和设备授权。未登录时展示本次浏览器授权链接，再用同一个 ID 等待。网页可能一次批准多个范围。只执行本次用户明确要求的动作。分享、发布、成员管理、回收和永久删除分别需要明确指令。用户只要求查看时停在读取。
 
